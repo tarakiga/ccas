@@ -57,7 +57,9 @@ def list_items(
             func.array_agg(Step.name).label("names"),
         )
         .join(Step, Step.id == StepInstance.step_id)
-        .where(StepInstance.status == "open")
+        .join(Item, Item.id == StepInstance.item_id)
+        # Only open items have current steps (a cancelled item keeps its instances).
+        .where(StepInstance.status == "open", Item.status == "open")
         .group_by(StepInstance.item_id)
         .subquery()
     )
@@ -71,6 +73,7 @@ def list_items(
         conditions.append(
             exists().where(
                 StepInstance.item_id == Item.id,
+                Item.status == "open",
                 StepInstance.status == "open",
                 StepInstance.step_id == Step.id,
                 Step.department_id == department_id,

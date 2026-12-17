@@ -19,6 +19,7 @@ from app.platform.escalation.models import Alert
 from app.platform.escalation.notify import Notifier
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Department, Person, Role
+from app.platform.org.people import sweep_inactive_owners
 from app.platform.tenancy.models import Organisation
 from app.platform.workflow.models import Step
 from app.platform.workspaces.models import Workspace
@@ -114,6 +115,8 @@ def run_escalation(
     org = s.get(Organisation, organisation_id)
     if org is None:
         raise NotFound("organisation not found")
+    # Steps left with an owner who is no longer active move before anyone is alerted.
+    sweep_inactive_owners(s, organisation_id=organisation_id, now=now)
     cal = calendar_for(s, organisation_id)
     today = local_date(cal, now)
     run = EscalationRun()

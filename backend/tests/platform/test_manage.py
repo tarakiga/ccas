@@ -9,7 +9,11 @@ from app.platform.audit.models import AuditEntry
 from app.platform.errors import Conflict, Forbidden, ValidationFailed
 from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
+from app.platform.audit.service import Actor
+from app.platform.escalation.digest import digest_for
+from app.platform.escalation.evaluate import evaluate
 from app.platform.items.manage import (
+    cancel_item,
     change_key_date,
     reassign_step,
     reopen_step,
@@ -17,8 +21,11 @@ from app.platform.items.manage import (
     set_waiting,
 )
 from app.platform.items.models import Item, StepInstance
-from app.platform.org.models import Department
+from app.platform.org.models import Department, Person
 from app.platform.templates import registry
+from app.platform.views.bottlenecks import bottlenecks
+from app.platform.views.items_list import list_items
+from app.platform.views.my_work import my_work
 from app.platform.workflow.models import Step
 from tests.platform.helpers import ACTOR, make_branch, make_org, make_person, make_workspace
 
@@ -427,3 +434,163 @@ def test_reassign_bad_id_is_a_validation_error(db, item, people):
             to_person_id="nope", reason="x", now=NOW,
         )
     assert "to_person_id" in exc.value.errors
+
+
+# --- waiting pauses the clock -----------------------------------------------------------------
+
+
+def test_waiting_pauses_the_clock(db, item, people):
+    a = _inst(db, item, "a")
+    assert a.target_date == date(2027, 1, 6)
+    owner = db.get(Person, a.owner_person_id)
+    set_waiting(
+        db, actor_person=owner, instance_id=a.id, waiting=True, note="Supplier", now=NOW
+    )
+    db.refresh(a)
+    assert a.waiting_since == TODAY
+    a.escalation_level = 2  # raised before it started waiting
+    db.flush()
+    # Ten working days later (Tuesday 2027-01-19).
+    resume = datetime(2027, 1, 19, 8, 0, tzinfo=timezone.utc)
+    set_waiting(
+        db, actor_person=owner, instance_id=a.id, waiting=False, note=None, now=resume
+    )
+    db.refresh(a)
+    assert a.status == "open"
+    assert a.target_date == date(2027, 1, 20)  # moved by 10 working days
+    assert a.waiting_since is None and a.escalation_level == 0
+    [off] = _audit(db, item, "No longer waiting")
+    assert {"field": "Target date", "before": "2027-01-06", "after": "2027-01-20"} in off.changes
+
+
+def test_resuming_the_same_day_keeps_the_target(db, item, people):
+    a = _inst(db, item, "a")
+    owner = db.get(Person, a.owner_person_id)
+    set_waiting(db, actor_person=owner, instance_id=a.id, waiting=True, note=None, now=NOW)
+    set_waiting(db, actor_person=owner, instance_id=a.id, waiting=False, note=None, now=NOW)
+    db.refresh(a)
+    assert (a.target_date, a.waiting_since) == (date(2027, 1, 6), None)
+
+
+# --- key date change resets escalation ----------------------------------------------------------
+
+
+def test_key_date_moved_later_resets_escalation(db, org, branch, monkeypatch, people):
+    ws = _workspace(db, branch, monkeypatch, "mngr", "key_date")
+    item = create_item(
+        db, actor=ACTOR, workspace_id=ws.id, branch_id=branch.id,
+        values={"due": "2027-02-01"}, now=NOW,
+    )
+    a = _inst(db, item, "a")
+    a.target_date = date(2026, 12, 29)  # five working days before TODAY
+    db.flush()
+    evaluate(db, organisation_id=org.id, now=NOW)
+    db.refresh(a)
+    assert a.escalation_level >= 3
+    assert digest_for(db, person_id=people.head.id, now=NOW).escalated_to_me
+    change_key_date(
+        db, actor_person=people.head, item_id=item.id, new_date=date(2027, 2, 8),
+        reason="Moved", now=NOW,
+    )
+    db.refresh(a)
+    assert a.target_date == date(2027, 2, 9) and a.escalation_level == 0
+    assert digest_for(db, person_id=people.head.id, now=NOW).escalated_to_me == []
+
+
+# --- cancelling an item -----------------------------------------------------------------------
+
+
+def _as_actor(person) -> Actor:
+    return Actor(person_id=person.id, label=person.full_name)
+
+
+def _cancel(db, person, item, reason="Customer withdrew"):
+    return cancel_item(
+        db, actor=_as_actor(person), actor_person=person, item_id=item.id, reason=reason,
+        now=NOW,
+    )
+
+
+def test_cancel_item_is_admin_only_needs_a_reason_and_is_audited(db, item, people):
+    with pytest.raises(Forbidden):
+        _cancel(db, people.head, item)
+    with pytest.raises(ValidationFailed) as exc:
+        _cancel(db, people.boss, item, reason="  ")
+    assert "reason" in exc.value.errors
+    before = _statuses(db, item)
+    _cancel(db, people.boss, item)
+    db.refresh(item)
+    assert item.status == "cancelled"
+    assert _statuses(db, item) == before  # step instances are left as they are
+    [entry] = _audit(db, item, "Cancelled")
+    assert (entry.area, entry.reason, entry.actor_label) == ("Items", "Customer withdrew", "Ada")
+    assert {"field": "Status", "before": "open", "after": "cancelled"} in entry.changes
+    with pytest.raises(Conflict):
+        _cancel(db, people.boss, item)
+
+
+def test_cancel_only_from_open(db, item, people):
+    for key in "abcd":
+        _done(db, people.omar, item, key)
+    assert db.get(Item, item.id).status == "done"
+    with pytest.raises(Conflict):
+        _cancel(db, people.boss, item)
+
+
+def test_cancelled_item_leaves_escalation_views_digest_and_my_work(db, org, ws, item, people):
+    a = _inst(db, item, "a")
+    owner_id = a.owner_person_id
+    a.target_date = date(2026, 12, 29)
+    a.escalation_level = 2
+    db.flush()
+    ops = db.scalar(select(Department).where(Department.name == "Ops"))
+    _cancel(db, people.boss, item)
+    assert evaluate(db, organisation_id=org.id, now=NOW) == []
+    assert digest_for(db, person_id=owner_id, now=NOW).empty
+    assert my_work(db, person_id=owner_id, workspace_id=ws.id, today=TODAY) == []
+    [row] = list_items(db, workspace_id=ws.id).items
+    assert (row.status, row.current_steps, row.worst_level) == ("cancelled", [], 0)
+    assert list_items(db, workspace_id=ws.id, department_id=ops.id).total == 0
+    assert bottlenecks(db, workspace_id=ws.id, today=TODAY).by_department == []
+
+
+def test_step_actions_on_a_cancelled_item_are_conflicts(db, item, people):
+    a = _done(db, people.omar, item, "a")
+    b = _inst(db, item, "b")
+    assert b.status == "open"
+    _cancel(db, people.boss, item)
+    boss = people.boss
+    with pytest.raises(Conflict):
+        complete_step(
+            db, actor_person=boss, instance_id=b.id, lock_version=b.lock_version, values={},
+            on_behalf_reason="x", now=NOW,
+        )
+    with pytest.raises(Conflict):
+        reassign_step(
+            db, actor_person=boss, instance_id=b.id, to_person_id=people.olga.id,
+            reason="x", now=NOW,
+        )
+    with pytest.raises(Conflict):
+        set_waiting(db, actor_person=boss, instance_id=b.id, waiting=True, note=None, now=NOW)
+    with pytest.raises(Conflict):
+        send_back(
+            db, actor_person=boss, instance_id=b.id, to_step_key="a", reason="x", now=NOW
+        )
+    with pytest.raises(Conflict):
+        reopen_step(db, actor_person=boss, instance_id=a.id, reason="x", now=NOW)
+    with pytest.raises(Conflict):
+        change_key_date(
+            db, actor_person=boss, item_id=item.id, new_date=date(2027, 2, 2), reason="x",
+            now=NOW,
+        )
+    assert db.get(Item, item.id).status == "cancelled"
+
+
+def test_key_date_of_a_done_item_cannot_change(db, item, people):
+    for key in "abcd":
+        _done(db, people.omar, item, key)
+    with pytest.raises(Conflict):
+        change_key_date(
+            db, actor_person=people.boss, item_id=item.id, new_date=date(2027, 2, 2),
+            reason="x", now=NOW,
+        )

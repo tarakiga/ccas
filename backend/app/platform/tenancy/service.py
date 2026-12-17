@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.platform.audit.service import Actor, _current_organisation, record
 from app.platform.errors import NotFound, ValidationFailed
+from app.platform.escalation.ladder import validate_ladder
 from app.platform.tenancy.models import Organisation
 
 AREA = "Organisation"
@@ -85,6 +86,10 @@ def _check(changes: dict) -> dict:
     for attr in ("colours", "settings"):
         if attr in cleaned and not isinstance(cleaned[attr], dict):
             errors[attr] = "Provide a set of values; send {} to clear them"
+    if isinstance(cleaned.get("settings"), dict) and "ladder" in cleaned["settings"]:
+        problems = validate_ladder(cleaned["settings"]["ladder"])
+        if problems:
+            errors["settings.ladder"] = "; ".join(problems)
     if "time_zone" in cleaned:
         problem = time_zone_problem(cleaned["time_zone"])
         if problem:

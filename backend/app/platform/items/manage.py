@@ -8,6 +8,10 @@ change, so a stale screen cannot overwrite them.
 Who may: the head of the step's department or a person at level ``admin``;
 the current owner may also mark a step as waiting. Changing a key date is for
 an admin or the head of a department that has a step in the item's workflow.
+Cancelling an item is for an admin only.
+
+Only an open item can be changed; a step of a done item may still be reopened
+(which reopens the item), but nothing happens to a cancelled item any more.
 """
 
 import uuid
@@ -17,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.platform.audit.service import Actor, record
-from app.platform.calendar import calendar_for, local_date
+from app.platform.calendar import add_days, calendar_for, days_between, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.platform.items.complete import (
     MAX_REASON,
@@ -28,8 +32,10 @@ from app.platform.items.complete import (
 from app.platform.items.create import AREA
 from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUSES, Item, StepInstance
 from app.platform.items.owners import resolve_owner
+from app.platform.escalation.ladder import ladder_for, level_now
 from app.platform.items.targets import target_for
 from app.platform.org.models import Department, Person, Role
+from app.platform.tenancy.models import Organisation
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
 
@@ -41,15 +47,36 @@ def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
     return s.scalars(stmt).one_or_none()
 
 
+def _require_open_item(item: Item, *, allow_done: bool = False) -> None:
+    allowed = ("open", "done") if allow_done else ("open",)
+    if item.status not in allowed:
+        raise Conflict(f"this item is {item.status} and cannot be changed")
+
+
+def _level(
+    s: Session, item: Item, workspace: Workspace, step: Step, target: date | None, today: date
+) -> int:
+    """The escalation level ``step`` has reached on ``today`` with ``target``."""
+    org = s.get(Organisation, item.organisation_id)
+    return level_now(
+        ladder_for(org, workspace), calendar_for(s, item.organisation_id), workspace,
+        target_days=step.target_days, target=target, today=today,
+    )
+
+
 class _Ctx:
     """The locked item, the instance and everything usually needed around them."""
 
-    def __init__(self, s: Session, actor_person: Person, instance_id: uuid.UUID):
+    def __init__(
+        self, s: Session, actor_person: Person, instance_id: uuid.UUID, *,
+        allow_done: bool = False,
+    ):
         self.s = s
         inst = _fresh(s, StepInstance, instance_id)
         if inst is None:
             raise NotFound("step not found")
         self.item = _fresh(s, Item, inst.item_id, lock=True)
+        _require_open_item(self.item, allow_done=allow_done)
         self.inst = _fresh(s, StepInstance, instance_id)
         self.step = s.get(Step, self.inst.step_id)
         self.workspace = s.get(Workspace, self.item.workspace_id)
@@ -181,6 +208,7 @@ def _reopen(
     inst.on_behalf_reason = None
     inst.opened_at = now
     inst.escalation_level = 0
+    inst.waiting_since = None
     inst.lock_version += 1
     if step.automatic:
         inst.owner_person_id, inst.owner_source, inst.target_date = None, "automatic", None
@@ -212,6 +240,7 @@ def _make_pending(inst: StepInstance) -> None:
     inst.target_date = None
     inst.opened_at = None
     inst.escalation_level = 0
+    inst.waiting_since = None
     inst.lock_version += 1
 
 
@@ -243,7 +272,7 @@ def reopen_step(
     now: datetime | None = None,
 ) -> StepInstance:
     now = now or datetime.now(timezone.utc)
-    ctx = _Ctx(s, actor_person, instance_id)
+    ctx = _Ctx(s, actor_person, instance_id, allow_done=True)
     _require_manager(s, ctx)
     reason = _reason(reason)
     inst = ctx.inst
@@ -320,6 +349,9 @@ def set_waiting(
     note: str | None,
     now: datetime | None = None,
 ) -> StepInstance:
+    """Waiting pauses the clock: on resuming, the target moves forward by the days
+    spent waiting (counted in the workspace's mode) and the level is re-evaluated."""
+    now = now or datetime.now(timezone.utc)
     ctx = _Ctx(s, actor_person, instance_id)
     inst = ctx.inst
     if inst.owner_person_id != ctx.actor.id:
@@ -330,12 +362,31 @@ def set_waiting(
         raise Conflict(
             "this step is not in progress" if waiting else "this step is not waiting"
         )
+    cal = calendar_for(s, ctx.item.organisation_id)
+    today = local_date(cal, now)
+    changes: list[tuple] = [("Status", expected, new)]
     inst.status = new
+    if waiting:
+        inst.waiting_since = today
+    else:
+        before = inst.target_date
+        mode = ctx.workspace.on_time.get("mode", "working")
+        spent = (
+            max(days_between(cal, inst.waiting_since, today, mode), 0)
+            if inst.waiting_since is not None else 0
+        )
+        if before is not None and spent:
+            inst.target_date = add_days(cal, before, spent, mode)
+        inst.waiting_since = None
+        inst.escalation_level = _level(
+            s, ctx.item, ctx.workspace, ctx.step, inst.target_date, today
+        )
+        changes.append(("Target date", before, inst.target_date))
     inst.lock_version += 1
     s.flush()
     ctx.record(
         "Waiting on external party" if waiting else "No longer waiting",
-        changes=[("Status", expected, new)], reason=note,
+        changes=changes, reason=note,
     )
     return inst
 
@@ -356,6 +407,7 @@ def change_key_date(
     item = _fresh(s, Item, item_id, lock=True)
     if item is None:
         raise NotFound("item not found")
+    _require_open_item(item)
     actor = _fresh(s, Person, actor_person.id)
     if actor is None or actor.status != "active":
         raise Forbidden("you cannot change this key date")
@@ -394,6 +446,7 @@ def change_key_date(
 
     if workspace.on_time.get("clock") == "key_date":
         cal = calendar_for(s, item.organisation_id)
+        today = local_date(cal, now)
         steps, instances = _item_steps(s, item)
         by_key = {st.key: instances[st.id] for st in steps}
         for step in steps:
@@ -408,6 +461,8 @@ def change_key_date(
                 opened_on=local_date(cal, inst.opened_at or now), item=item,
                 previous_done_on=max(done_days) if done_days else None,
             )
+            # A new target means a new level (usually back to 0).
+            inst.escalation_level = _level(s, item, workspace, step, inst.target_date, today)
             inst.lock_version += 1
         s.flush()
 
@@ -417,5 +472,39 @@ def change_key_date(
         action="Key date changed",
         changes=[(key_field.label, before, new_date)], reason=reason,
         workspace_id=workspace.id,
+    )
+    return item
+
+
+# --- cancelling an item -----------------------------------------------------------------------
+
+
+def cancel_item(
+    s: Session,
+    *,
+    actor: Actor,
+    actor_person: Person,
+    item_id: uuid.UUID,
+    reason: str,
+    now: datetime | None = None,
+) -> Item:
+    """Cancel an open item (admin only). Its step instances are left as they are;
+    escalation, views, the digest and personal work lists only follow open items."""
+    item = _fresh(s, Item, item_id, lock=True)
+    if item is None:
+        raise NotFound("item not found")
+    person = _fresh(s, Person, actor_person.id)
+    if person is None or person.status != "active" or not _is_admin(s, person):
+        raise Forbidden("only an admin can cancel an item")
+    reason = _reason(reason)
+    if item.status != "open":
+        raise Conflict("only an open item can be cancelled")
+    workspace = s.get(Workspace, item.workspace_id)
+    item.status = "cancelled"
+    s.flush()
+    record(
+        s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
+        entity_label=item.reference, action="Cancelled",
+        changes=[("Status", "open", "cancelled")], reason=reason, workspace_id=workspace.id,
     )
     return item

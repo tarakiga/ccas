@@ -106,6 +106,17 @@ def change_key_date(
     return item_out(s, item_id)
 
 
+@router.post("/items/{item_id}/cancel", response_model=sc.ItemOut, tags=TAGS)
+def cancel_item(
+    item_id: uuid.UUID, body: sc.ReasonIn, person: Person = Depends(require("admin")),
+    s: Session = Depends(tenant_session),
+):
+    manage.cancel_item(
+        s, actor=actor_for(person), actor_person=person, item_id=item_id, reason=body.reason
+    )
+    return item_out(s, item_id)
+
+
 # --- step actions -----------------------------------------------------------------------------
 
 

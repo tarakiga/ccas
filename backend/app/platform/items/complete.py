@@ -119,6 +119,8 @@ def complete_step(
         raise NotFound("step not found")
     # Serialise completions on the same item.
     item = _fresh(s, Item, inst.item_id, lock=True)
+    if item.status != "open":
+        raise Conflict(f"this item is {item.status} and cannot be changed")
     inst = _fresh(s, StepInstance, instance_id)
     step = s.get(Step, inst.step_id)
     if step.kit is not None:

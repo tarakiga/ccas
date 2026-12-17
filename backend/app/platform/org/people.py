@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.platform.audit.service import Actor, record
+from app.platform.audit.service import SYSTEM_LABEL, Actor, record
 from app.platform.calendar import calendar_for, local_date
 from app.platform.errors import NotFound, ValidationFailed
 from app.platform.items.complete import can_own_step, owner_source_for
@@ -100,6 +100,78 @@ def _move_open_steps(
                       new.full_name if new else None)],
             reason=reason, workspace_id=workspace.id,
         )
+
+
+def sweep_inactive_owners(
+    s: Session, *, organisation_id: uuid.UUID, now: datetime | None = None
+) -> list[StepInstance]:
+    """Re-resolve in-progress steps whose owner is no longer active.
+
+    Deactivation moves a person's steps, but a completion or reassignment racing
+    with it can still hand them a newly opened step. The escalation tick runs this
+    first, so such a step is moved before anyone is alerted about it. Items locked
+    by someone else are skipped and picked up by the next tick. Returns the moved
+    instances.
+    """
+    now = now or datetime.now(timezone.utc)
+    stale = (
+        select(StepInstance.item_id)
+        .join(Person, Person.id == StepInstance.owner_person_id)
+        .join(Item, Item.id == StepInstance.item_id)
+        .where(
+            StepInstance.organisation_id == organisation_id,
+            StepInstance.status.in_(ACTIVE_STEP_STATUSES),
+            StepInstance.owner_source != "automatic",
+            Person.status != "active",
+            Item.status == "open",
+        )
+        .distinct()
+    )
+    item_ids = sorted(s.scalars(stale))
+    if not item_ids:
+        return []
+    items = list(s.scalars(
+        select(Item)
+        .where(Item.id.in_(item_ids), Item.status == "open")
+        .order_by(Item.id)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    ))
+    today = local_date(calendar_for(s, organisation_id), now)
+    actor = Actor(person_id=None, label=SYSTEM_LABEL)
+    moved: list[StepInstance] = []
+    for item in items:
+        instances = s.scalars(
+            select(StepInstance)
+            .where(
+                StepInstance.item_id == item.id,
+                StepInstance.status.in_(ACTIVE_STEP_STATUSES),
+                StepInstance.owner_person_id.is_not(None),
+                StepInstance.owner_source != "automatic",
+            )
+            .order_by(StepInstance.id)
+            .execution_options(populate_existing=True)
+        )
+        workspace = s.get(Workspace, item.workspace_id)
+        for inst in instances:
+            old = s.get(Person, inst.owner_person_id)
+            if old is not None and old.status == "active":
+                continue
+            step = s.get(Step, inst.step_id)
+            owner = resolve_owner(s, step=step, branch_id=item.branch_id, on=today)
+            inst.owner_person_id, inst.owner_source = owner.person_id, owner.source
+            inst.lock_version += 1
+            s.flush()
+            new = s.get(Person, owner.person_id) if owner.person_id else None
+            record(
+                s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
+                entity_label=f"{item.reference}: {step.name}", action="Step reassigned",
+                changes=[("Owner", old.full_name if old else None,
+                          new.full_name if new else None)],
+                reason="Owner no longer active", workspace_id=workspace.id,
+            )
+            moved.append(inst)
+    return moved
 
 
 def deactivate_person(

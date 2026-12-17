@@ -110,6 +110,9 @@ class StepInstance(TenantMixin, PlatformBase):
     escalation_level: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    # Local date the step started waiting on an external party; the target moves
+    # forward by the days spent waiting when it resumes.
+    waiting_since: Mapped[date | None] = mapped_column(Date)
     lock_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

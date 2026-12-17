@@ -11,7 +11,12 @@ from app.platform.errors import NotFound, ValidationFailed
 from app.platform.items.create import create_item
 from app.platform.items.models import StepInstance
 from app.platform.org.models import Branch, Department, Person, Role
-from app.platform.org.people import change_role, deactivate_person, set_away
+from app.platform.org.people import (
+    change_role,
+    deactivate_person,
+    set_away,
+    sweep_inactive_owners,
+)
 from app.platform.templates import registry
 from app.platform.workflow.models import Step
 from tests.platform.helpers import ACTOR, make_branch, make_org, make_person, make_workspace
@@ -242,3 +247,41 @@ def test_change_role_bad_ids_and_noop_and_source_refresh(db, org, branch, ws):
     assert len(_audit(db, "Role changed")) == 1
     change_role(db, actor=ACTOR, person_id=omar.id, role_id=op.id, branch_id=None, now=NOW)
     assert len(_audit(db, "Role changed")) == 1
+
+
+# --- sweeping steps left with an owner who is no longer active ----------------------------------
+
+
+def test_sweep_reassigns_steps_of_owners_no_longer_active(db, org, branch, ws):
+    omar = make_person(db, org, "Operator", "Omar", branch=branch)
+    item = _mk_item(db, ws, branch)
+    olga = make_person(db, org, "Operator", "Olga", branch=branch)
+    # The stale state a concurrent completion can leave: deactivated, steps not moved.
+    omar.status = "deactivated"
+    db.flush()
+    moved = sweep_inactive_owners(db, organisation_id=org.id, now=NOW)
+    assert len(moved) == 2
+    for key in "ab":
+        inst = _inst(db, item, key)
+        assert (inst.owner_person_id, inst.owner_source) == (olga.id, "role_at_branch")
+        assert inst.lock_version == 1
+    entries = _audit(db, "Step reassigned")
+    assert len(entries) == 2
+    for e in entries:
+        assert (e.area, e.reason, e.actor_label, e.actor_person_id) == (
+            "People", "Owner no longer active", "System", None)
+        assert e.changes == [{"field": "Owner", "before": "Omar", "after": "Olga"}]
+    assert sweep_inactive_owners(db, organisation_id=org.id, now=NOW) == []
+    assert len(_audit(db, "Step reassigned")) == 2
+
+
+def test_escalation_run_sweeps_first(db, org, branch, ws):
+    from app.platform.escalation.evaluate import evaluate
+
+    omar = make_person(db, org, "Operator", "Omar", branch=branch)
+    item = _mk_item(db, ws, branch)
+    olga = make_person(db, org, "Operator", "Olga", branch=branch)
+    omar.status = "deactivated"
+    db.flush()
+    evaluate(db, organisation_id=org.id, now=NOW)
+    assert _inst(db, item, "a").owner_person_id == olga.id

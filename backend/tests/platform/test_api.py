@@ -503,3 +503,23 @@ def test_email_claim_names_are_configurable(client, seed, app_engine, monkeypatc
     r = call(client, "GET", "/me", sub=org.sub, token="custom")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "active"
+
+
+def test_admin_cancels_an_item_others_cannot(client, seed):
+    org = seed()
+    admin = token_for(client, org.admin)
+    created = call(client, "POST", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin,
+                   json=_item_body(org))
+    assert created.status_code == 201, created.text
+    item_id = created.json()["id"]
+    path = f"/items/{item_id}/cancel"
+    r = call(client, "POST", path, sub=org.sub, token=token_for(client, org.clerk),
+             json={"reason": "No longer needed"})
+    assert r.status_code == 403
+    r = call(client, "POST", path, sub=org.sub, token=admin, json={"reason": " "})
+    assert r.status_code == 422 and "reason" in r.json()["errors"]
+    r = call(client, "POST", path, sub=org.sub, token=admin, json={"reason": "No longer needed"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    r = call(client, "POST", path, sub=org.sub, token=admin, json={"reason": "Again"})
+    assert r.status_code == 409

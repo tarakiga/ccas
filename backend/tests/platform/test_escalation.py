@@ -10,7 +10,14 @@ from app.platform.errors import NotFound
 from app.platform.escalation.alerts import acknowledge, list_alerts
 from app.platform.escalation.digest import Digest, digest_for
 from app.platform.escalation.evaluate import evaluate
-from app.platform.escalation.ladder import LEVEL_NAMES, Ladder, ladder_for, level_for
+from app.platform.errors import ValidationFailed
+from app.platform.escalation.ladder import (
+    LEVEL_NAMES,
+    Ladder,
+    ladder_for,
+    level_for,
+    validate_ladder,
+)
 from app.platform.escalation.models import Alert
 from app.platform.escalation.notify import FakeNotifier
 from app.platform.items.complete import complete_step
@@ -257,15 +264,18 @@ def test_head_already_alerted_jumps_to_management(db, org, item, people):
     }
 
 
-def test_inactive_owner_goes_straight_to_management(db, org, item, people):
+def test_inactive_owner_is_swept_before_alerting(db, org, item, people):
+    # Deactivated without moving steps: the tick re-resolves the owner first
+    # (here the department head), so the alert goes to an active owner.
     people.omar.status = "deactivated"
     db.flush()
     fake = FakeNotifier()
     evaluate(db, organisation_id=org.id, now=at(TUE), notifier=fake)
     db.expire_all()
     long_ = _inst(db, item, "long")
-    assert long_.escalation_level == 4
-    assert _alerts(db, long_) == {(4, people.head.id), (4, people.boss.id)}
+    assert (long_.owner_person_id, long_.owner_source) == (people.head.id, "department_head")
+    assert long_.escalation_level == 1
+    assert _alerts(db, long_) == {(1, people.head.id)}
     assert people.omar.id not in {p.id for p, _, _ in fake.sent}
 
 
@@ -443,3 +453,55 @@ def test_jobs_skip_with_one_warning_without_database_urls(monkeypatch, caplog, u
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and unset in warnings[0].getMessage()
     assert platform_db._factories == {}
+
+
+# --- ladder validation ------------------------------------------------------------------------
+
+
+def test_validate_ladder():
+    assert validate_ladder({}) == []
+    assert validate_ladder({"late_after_days": 2, "head_after_percent": 1000}) == []
+    assert validate_ladder("soon") != []
+    problems = validate_ladder({
+        "bogus": 1, "late_after_days": 0, "head_after_days": True,
+        "management_after_days": "5", "head_after_percent": 1001,
+    })
+    assert len(problems) == 5
+
+
+def test_bad_stored_ladder_values_are_ignored_not_fatal(db, org, ws, caplog, monkeypatch):
+    import logging
+
+    from app.platform.escalation import ladder as ladder_module
+
+    # Alembic's fileConfig (run by the session fixture) disables loggers created before it.
+    monkeypatch.setattr(ladder_module.logger, "disabled", False)
+    org.settings = {"ladder": {
+        "late_after_days": "x", "head_after_days": -1, "management_after_days": 7,
+    }}
+    ws.ladder = {"head_after_percent": 0}
+    with caplog.at_level(logging.WARNING):
+        ladder = ladder_for(org, ws)
+    assert ladder == Ladder(management_after_days=7)
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 3
+    org.settings = {"ladder": ["not", "a", "mapping"]}
+    assert ladder_for(org, ws) == Ladder()
+
+
+def test_organisation_settings_refuse_an_invalid_ladder(db, org):
+    from app.platform.tenancy.service import update_organisation
+
+    with pytest.raises(ValidationFailed) as exc:
+        update_organisation(
+            db, actor=ACTOR, changes={"settings": {"ladder": {"late_after_days": 0}}}
+        )
+    assert "settings.ladder" in exc.value.errors
+    with pytest.raises(ValidationFailed) as exc:
+        update_organisation(
+            db, actor=ACTOR, changes={"settings": {"ladder": {"soon": 1}}}
+        )
+    assert "settings.ladder" in exc.value.errors
+    update_organisation(
+        db, actor=ACTOR, changes={"settings": {"ladder": {"late_after_days": 2}}}
+    )
+    assert org.settings == {"ladder": {"late_after_days": 2}}

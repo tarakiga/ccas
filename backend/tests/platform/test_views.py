@@ -246,8 +246,9 @@ def test_items_list_filters_sort_and_paging(db, org, ws, omar, items):
 
     page = list_items(db, workspace_id=ws.id)
     assert page.total == 3 and (page.page, page.page_size) == (1, 25)
-    # Highest level first, then earliest target date.
-    assert [r.id for r in page.items] == [i2.id, i3.id, i1.id]
+    # Highest level first, then earliest target date; a cancelled item has no current steps.
+    assert [r.id for r in page.items] == [i2.id, i1.id, i3.id]
+    assert (page.items[2].current_steps, page.items[2].worst_level) == ([], 0)
     top = page.items[0]
     assert top.worst_level == 3
     assert sorted(top.current_steps) == ["Invoice", "Pack", "Ship"]
@@ -256,7 +257,7 @@ def test_items_list_filters_sort_and_paging(db, org, ws, omar, items):
     assert [r.id for r in list_items(db, workspace_id=ws.id, status="cancelled").items] == [i3.id]
     assert list_items(db, workspace_id=ws.id, branch_id=make_branch(db, org, "Z").id).total == 0
     ops = db.scalar(select(Department).where(Department.name == "Ops"))
-    assert list_items(db, workspace_id=ws.id, department_id=ops.id).total == 3
+    assert list_items(db, workspace_id=ws.id, department_id=ops.id).total == 2  # not i3
     set_inst(db, i1, "ops_a", status="done")
     set_inst(db, i1, "ops_b", status="done")
     assert i1.id not in [r.id for r in list_items(db, workspace_id=ws.id, department_id=ops.id).items]
