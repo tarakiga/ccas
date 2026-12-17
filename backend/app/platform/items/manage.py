@@ -1,0 +1,410 @@
+"""Managing steps and items after they have started.
+
+Reassigning, reopening, sending back, marking a step as waiting on an external
+party, and changing an item's key date. All of these lock the item row first
+(like completion does) and bump ``lock_version`` on every step instance they
+change, so a stale screen cannot overwrite them.
+
+Who may: the head of the step's department or a person at level ``admin``;
+the current owner may also mark a step as waiting. Changing a key date is for
+an admin or the head of a department that has a step in the item's workflow.
+"""
+
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.platform.audit.service import Actor, record
+from app.platform.calendar import calendar_for, local_date
+from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.platform.items.complete import MAX_REASON, can_own_step, is_department_head
+from app.platform.items.create import AREA
+from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUSES, Item, StepInstance
+from app.platform.items.owners import resolve_owner
+from app.platform.items.targets import target_for
+from app.platform.org.models import Department, Person, Role
+from app.platform.workflow.models import FieldDefinition, Step
+from app.platform.workspaces.models import Workspace
+
+
+def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
+    stmt = select(model).where(model.id == id_).execution_options(populate_existing=True)
+    if lock:
+        stmt = stmt.with_for_update()
+    return s.scalars(stmt).one_or_none()
+
+
+class _Ctx:
+    """The locked item, the instance and everything usually needed around them."""
+
+    def __init__(self, s: Session, actor_person: Person, instance_id: uuid.UUID):
+        self.s = s
+        inst = _fresh(s, StepInstance, instance_id)
+        if inst is None:
+            raise NotFound("step not found")
+        self.item = _fresh(s, Item, inst.item_id, lock=True)
+        self.inst = _fresh(s, StepInstance, instance_id)
+        self.step = s.get(Step, self.inst.step_id)
+        self.workspace = s.get(Workspace, self.item.workspace_id)
+        self.actor = _fresh(s, Person, actor_person.id)
+        if self.actor is None or self.actor.status != "active":
+            raise Forbidden("you cannot manage this step")
+        self.audit_actor = Actor(person_id=self.actor.id, label=self.actor.full_name)
+
+    def label(self) -> str:
+        return f"{self.item.reference}: {self.step.name}"
+
+    def record(self, action: str, *, changes=(), reason: str | None = None) -> None:
+        record(
+            self.s, actor=self.audit_actor, area=AREA, entity=self.workspace.item_one,
+            entity_id=self.item.id, entity_label=self.label(), action=action,
+            changes=changes, reason=reason, workspace_id=self.workspace.id,
+        )
+
+
+def _is_admin(s: Session, person: Person) -> bool:
+    role = s.get(Role, person.role_id)
+    return role is not None and role.level == "admin"
+
+
+def _require_manager(s: Session, ctx: _Ctx) -> None:
+    if not (_is_admin(s, ctx.actor) or is_department_head(s, ctx.actor, ctx.step)):
+        raise Forbidden("only the department head or an admin can do this")
+
+
+def _reason(reason: str | None, *, required: bool = True) -> str | None:
+    text = (reason or "").strip()
+    if not text:
+        if required:
+            raise ValidationFailed({"reason": "Give a reason"})
+        return None
+    if len(text) > MAX_REASON:
+        raise ValidationFailed({"reason": f"Keep the reason under {MAX_REASON} characters"})
+    return text
+
+
+def _name(s: Session, person_id: uuid.UUID | None) -> str | None:
+    person = s.get(Person, person_id) if person_id else None
+    return person.full_name if person else None
+
+
+# --- reassign ---------------------------------------------------------------------------------
+
+
+def reassign_step(
+    s: Session,
+    *,
+    actor_person: Person,
+    instance_id: uuid.UUID,
+    to_person_id: uuid.UUID,
+    reason: str,
+    now: datetime | None = None,
+) -> StepInstance:
+    ctx = _Ctx(s, actor_person, instance_id)
+    _require_manager(s, ctx)
+    reason = _reason(reason)
+    inst = ctx.inst
+    if inst.status not in ACTIVE_STEP_STATUSES:
+        raise Conflict("only a step that is in progress can be reassigned")
+    target = _fresh(s, Person, uuid.UUID(str(to_person_id)))
+    if target is None or not can_own_step(s, target, ctx.step, ctx.item):
+        raise ValidationFailed(
+            {"to_person_id": "Choose an active person who can own this step"}
+        )
+    before = _name(s, inst.owner_person_id)
+    inst.owner_person_id = target.id
+    if is_department_head(s, target, ctx.step):
+        inst.owner_source = "department_head"
+    inst.lock_version += 1
+    s.flush()
+    ctx.record("Step reassigned", changes=[("Owner", before, target.full_name)], reason=reason)
+    return inst
+
+
+# --- reopen and send back ---------------------------------------------------------------------
+
+
+def _successors(steps: list[Step], key: str) -> set[str]:
+    """Keys of every step that depends on ``key``, directly or through others."""
+    found: set[str] = set()
+    todo = [key]
+    while todo:
+        current = todo.pop()
+        for step in steps:
+            if current in step.after_keys and step.key not in found:
+                found.add(step.key)
+                todo.append(step.key)
+    return found
+
+
+def _predecessors(steps: list[Step], key: str) -> set[str]:
+    by_key = {st.key: st for st in steps}
+    found: set[str] = set()
+    todo = [key]
+    while todo:
+        current = todo.pop()
+        for k in by_key[current].after_keys:
+            if k not in found:
+                found.add(k)
+                todo.append(k)
+    return found
+
+
+def _reopen(
+    s: Session, ctx: _Ctx, inst: StepInstance, step: Step, *, steps: list[Step],
+    instances: dict[uuid.UUID, StepInstance], today: date, now: datetime,
+) -> bool:
+    """Reopen the finished ``inst`` and return later steps in progress to pending.
+
+    Returns True when the item itself went from done back to open.
+    """
+    cal = calendar_for(s, ctx.item.organisation_id)
+    by_key = {st.key: instances[st.id] for st in steps}
+    inst.status = "open"
+    inst.completed_at = None
+    inst.completed_by = None
+    inst.done_on = None
+    inst.backdated = False
+    inst.on_behalf_reason = None
+    inst.opened_at = now
+    inst.escalation_level = 0
+    inst.lock_version += 1
+    if step.automatic:
+        inst.owner_person_id, inst.owner_source, inst.target_date = None, "automatic", None
+    else:
+        owner = resolve_owner(s, step=step, branch_id=ctx.item.branch_id, on=today)
+        inst.owner_person_id, inst.owner_source = owner.person_id, owner.source
+        done_days = [
+            by_key[k].done_on for k in step.after_keys if by_key[k].done_on is not None
+        ]
+        inst.target_date = target_for(
+            cal, ctx.workspace, step, opened_on=today, item=ctx.item,
+            previous_done_on=max(done_days) if done_days else None,
+        )
+    for key in _successors(steps, step.key):
+        later = by_key[key]
+        if later.status in ACTIVE_STEP_STATUSES:
+            _make_pending(later)
+    reopened_item = ctx.item.status == "done"
+    if reopened_item:
+        ctx.item.status = "open"
+    s.flush()
+    return reopened_item
+
+
+def _make_pending(inst: StepInstance) -> None:
+    inst.status = "pending"
+    inst.owner_person_id = None
+    inst.owner_source = "unowned"
+    inst.target_date = None
+    inst.opened_at = None
+    inst.escalation_level = 0
+    inst.lock_version += 1
+
+
+def _item_steps(s: Session, item: Item):
+    steps = list(s.scalars(
+        select(Step).where(Step.version_id == item.version_id).order_by(Step.position)
+    ))
+    instances = {
+        i.step_id: i
+        for i in s.scalars(
+            select(StepInstance)
+            .where(StepInstance.item_id == item.id)
+            .execution_options(populate_existing=True)
+        )
+    }
+    return steps, instances
+
+
+def _today(s: Session, item: Item, now: datetime) -> date:
+    return local_date(calendar_for(s, item.organisation_id), now)
+
+
+def reopen_step(
+    s: Session,
+    *,
+    actor_person: Person,
+    instance_id: uuid.UUID,
+    reason: str,
+    now: datetime | None = None,
+) -> StepInstance:
+    now = now or datetime.now(timezone.utc)
+    ctx = _Ctx(s, actor_person, instance_id)
+    _require_manager(s, ctx)
+    reason = _reason(reason)
+    inst = ctx.inst
+    if inst.status not in FINISHED_STEP_STATUSES:
+        raise Conflict("only a completed or skipped step can be reopened")
+    if ctx.step.automatic and ctx.step.kit is None:
+        raise ValidationFailed({"instance_id": "An automatic step cannot be reopened"})
+    before = inst.status
+    steps, instances = _item_steps(s, ctx.item)
+    item_reopened = _reopen(
+        s, ctx, inst, ctx.step, steps=steps, instances=instances,
+        today=_today(s, ctx.item, now), now=now,
+    )
+    changes = [("Status", before, "open")]
+    ctx.record("Step reopened", changes=changes, reason=reason)
+    if item_reopened:
+        record(
+            s, actor=ctx.audit_actor, area=AREA, entity=ctx.workspace.item_one,
+            entity_id=ctx.item.id, entity_label=ctx.item.reference, action="Reopened",
+            changes=[("Status", "done", "open")], reason=reason, workspace_id=ctx.workspace.id,
+        )
+    return inst
+
+
+def send_back(
+    s: Session,
+    *,
+    actor_person: Person,
+    instance_id: uuid.UUID,
+    to_step_key: str,
+    reason: str,
+    now: datetime | None = None,
+) -> StepInstance:
+    """Reopen an earlier step this one depends on; this step returns to pending."""
+    now = now or datetime.now(timezone.utc)
+    ctx = _Ctx(s, actor_person, instance_id)
+    _require_manager(s, ctx)
+    reason = _reason(reason)
+    inst = ctx.inst
+    if inst.status not in ACTIVE_STEP_STATUSES:
+        raise Conflict("only a step that is in progress can be sent back")
+    steps, instances = _item_steps(s, ctx.item)
+    earlier = _predecessors(steps, ctx.step.key)
+    if to_step_key not in earlier:
+        raise ValidationFailed(
+            {"to_step_key": "Choose an earlier step that this step depends on"}
+        )
+    target_step = next(st for st in steps if st.key == to_step_key)
+    target = instances[target_step.id]
+    if target.status not in FINISHED_STEP_STATUSES:
+        raise ValidationFailed({"to_step_key": "That step has not been completed"})
+    if target_step.automatic and target_step.kit is None:
+        raise ValidationFailed({"to_step_key": "An automatic step cannot be reopened"})
+    _reopen(
+        s, ctx, target, target_step, steps=steps, instances=instances,
+        today=_today(s, ctx.item, now), now=now,
+    )
+    if inst.status != "pending":
+        _make_pending(inst)
+        s.flush()
+    ctx.record("Sent back", changes=[("Sent back to", None, target_step.name)], reason=reason)
+    return target
+
+
+# --- waiting on an external party -------------------------------------------------------------
+
+
+def set_waiting(
+    s: Session,
+    *,
+    actor_person: Person,
+    instance_id: uuid.UUID,
+    waiting: bool,
+    note: str | None,
+    now: datetime | None = None,
+) -> StepInstance:
+    ctx = _Ctx(s, actor_person, instance_id)
+    inst = ctx.inst
+    if inst.owner_person_id != ctx.actor.id:
+        _require_manager(s, ctx)
+    note = _reason(note, required=False)
+    expected, new = ("open", "waiting_external") if waiting else ("waiting_external", "open")
+    if inst.status != expected:
+        raise Conflict(
+            "this step is not in progress" if waiting else "this step is not waiting"
+        )
+    inst.status = new
+    inst.lock_version += 1
+    s.flush()
+    ctx.record(
+        "Waiting on external party" if waiting else "No longer waiting",
+        changes=[("Status", expected, new)], reason=note,
+    )
+    return inst
+
+
+# --- key dates --------------------------------------------------------------------------------
+
+
+def change_key_date(
+    s: Session,
+    *,
+    actor_person: Person,
+    item_id: uuid.UUID,
+    new_date: date,
+    reason: str,
+    now: datetime | None = None,
+) -> Item:
+    now = now or datetime.now(timezone.utc)
+    item = _fresh(s, Item, item_id, lock=True)
+    if item is None:
+        raise NotFound("item not found")
+    actor = _fresh(s, Person, actor_person.id)
+    if actor is None or actor.status != "active":
+        raise Forbidden("you cannot change this key date")
+    workspace = s.get(Workspace, item.workspace_id)
+    is_admin = _is_admin(s, actor)
+    if not is_admin:
+        heads_here = s.scalar(
+            select(Department.id)
+            .join(Step, Step.department_id == Department.id)
+            .where(Step.version_id == item.version_id, Department.head_person_id == actor.id)
+            .limit(1)
+        )
+        if heads_here is None:
+            raise Forbidden("only a department head or an admin can change the key date")
+    reason = _reason(reason)
+    key_field = s.scalars(
+        select(FieldDefinition).where(
+            FieldDefinition.version_id == item.version_id,
+            FieldDefinition.step_id.is_(None),
+            FieldDefinition.key_date.is_(True),
+        )
+    ).first()
+    if key_field is None:
+        raise ValidationFailed({"new_date": "This workflow has no key date"})
+    limit = workspace.on_time.get("max_key_date_changes")
+    if limit is not None and item.key_date_changes + 1 > int(limit) and not is_admin:
+        raise Forbidden("the key date has been changed the maximum number of times")
+
+    before = item.key_date
+    item.key_date = new_date
+    item.values = {**item.values, key_field.key: new_date.isoformat()}
+    item.key_date_changes += 1
+    if workspace.deadline:
+        item.deadline = new_date + timedelta(days=int(workspace.deadline["days_after_key_date"]))
+    s.flush()
+
+    if workspace.on_time.get("clock") == "key_date":
+        cal = calendar_for(s, item.organisation_id)
+        steps, instances = _item_steps(s, item)
+        by_key = {st.key: instances[st.id] for st in steps}
+        for step in steps:
+            inst = instances[step.id]
+            if inst.status not in ACTIVE_STEP_STATUSES or step.automatic:
+                continue
+            done_days = [
+                by_key[k].done_on for k in step.after_keys if by_key[k].done_on is not None
+            ]
+            inst.target_date = target_for(
+                cal, workspace, step,
+                opened_on=local_date(cal, inst.opened_at or now), item=item,
+                previous_done_on=max(done_days) if done_days else None,
+            )
+            inst.lock_version += 1
+        s.flush()
+
+    record(
+        s, actor=Actor(person_id=actor.id, label=actor.full_name), area=AREA,
+        entity=workspace.item_one, entity_id=item.id, entity_label=item.reference,
+        action="Key date changed",
+        changes=[(key_field.label, before, new_date)], reason=reason,
+        workspace_id=workspace.id,
+    )
+    return item

@@ -355,3 +355,26 @@ def test_concurrent_completion_opens_successor_once(owner_engine, app_engine):
     finally:
         if org_id is not None:
             _cleanup(owner_engine, org_id)
+
+
+def test_skip_reports_unknown_value_keys(db, item, operator):
+    _complete(db, operator, _inst(db, item, "first"))
+    with pytest.raises(ValidationFailed) as exc:
+        _complete(db, operator, _inst(db, item, "extra"), values={"colour": "red"}, skip=True)
+    assert set(exc.value.errors) == {"colour"}
+    assert _inst(db, item, "extra").status == "open"
+
+
+def test_successor_target_uses_done_on_of_predecessors(db, item, operator, monkeypatch):
+    from app.platform.items import create as create_mod
+
+    seen = []
+    real = create_mod.target_for
+
+    def spy(cal, workspace, step, **kw):
+        seen.append((step.key, kw["previous_done_on"]))
+        return real(cal, workspace, step, **kw)
+
+    monkeypatch.setattr(create_mod, "target_for", spy)
+    _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
+    assert ("extra", date(2027, 1, 4)) in seen

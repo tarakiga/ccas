@@ -78,7 +78,7 @@ def open_ready_steps(
             before = [by_key[k] for k in step.after_keys]
             if any(b.status not in FINISHED_STEP_STATUSES for b in before):
                 continue
-            done_days = [local_date(cal, b.completed_at) for b in before if b.completed_at]
+            done_days = [b.done_on for b in before if b.done_on is not None]
             _open_one(
                 s, inst, step, item=item, workspace=workspace, cal=cal, today=today, now=now,
                 previous_done_on=max(done_days) if done_days else None,

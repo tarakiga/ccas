@@ -42,6 +42,25 @@ def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
     return s.scalars(stmt).one_or_none()
 
 
+def holds_step_role(person: Person, step: Step, item: Item) -> bool:
+    """Whether ``person`` holds the step's owner or alternate role at the item's branch."""
+    return person.role_id in (step.owner_role_id, step.alternate_role_id) and (
+        person.branch_id is None or person.branch_id == item.branch_id
+    )
+
+
+def is_department_head(s: Session, person: Person, step: Step) -> bool:
+    dept = s.get(Department, step.department_id)
+    return dept is not None and dept.head_person_id == person.id
+
+
+def can_own_step(s: Session, person: Person, step: Step, item: Item) -> bool:
+    """Whether an active ``person`` may own ``step``: role holder at the branch, or head."""
+    return person.status == "active" and (
+        holds_step_role(person, step, item) or is_department_head(s, person, step)
+    )
+
+
 def _on_behalf_reason(
     s: Session, actor: Person, inst: StepInstance, step: Step, item: Item, reason: str | None
 ) -> str | None:
@@ -50,12 +69,7 @@ def _on_behalf_reason(
         raise Forbidden("deactivated people cannot complete steps")
     if inst.owner_person_id == actor.id:
         return None
-    if actor.role_id in (step.owner_role_id, step.alternate_role_id) and (
-        actor.branch_id is None or actor.branch_id == item.branch_id
-    ):
-        return None
-    dept = s.get(Department, step.department_id)
-    if dept is not None and dept.head_person_id == actor.id:
+    if holds_step_role(actor, step, item) or is_department_head(s, actor, step):
         return None
     role = s.get(Role, actor.role_id)
     if role is None or role.level != "admin":
