@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from app.config import settings
 from app.database import Base
 from app.models import *  # Import all models to ensure they're registered
+from app.platform.models import PlatformBase  # Registers every platform model
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -32,7 +33,7 @@ if config.config_file_name is not None:
 
 # add your model's MetaData object here
 # for 'autogenerate' support
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, PlatformBase.metadata]
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

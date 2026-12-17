@@ -33,6 +33,7 @@ Thumbs.db
 
 # Testing
 test.db
+*.db-journal
 *.log
 
 # Markdown files (except README.md)

@@ -1,5 +1,8 @@
 -- Test-only credentials. Never reuse outside the throwaway test container.
-CREATE ROLE platform_owner LOGIN PASSWORD 'owner';
+-- BYPASSRLS: tenant tables FORCE row-level security, which binds table owners
+-- too; the owner (migrations, staff, cross-organisation jobs) must bypass it.
+-- Deployment requirement: the production owner role needs BYPASSRLS as well.
+CREATE ROLE platform_owner LOGIN PASSWORD 'owner' BYPASSRLS;
 CREATE ROLE platform_app LOGIN PASSWORD 'app' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 CREATE DATABASE platform_test OWNER platform_owner;
 \connect platform_test
