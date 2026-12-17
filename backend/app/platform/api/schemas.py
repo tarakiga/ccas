@@ -1,0 +1,431 @@
+"""Request and response shapes for /api/v2. UUIDs serialise as strings, dates as ISO."""
+
+import uuid
+from datetime import date, datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- organisation -----------------------------------------------------------------------------
+
+
+class OrganisationOut(_Out):
+    id: uuid.UUID
+    name: str
+    display_name: str
+    subdomain: str
+    tagline: str | None
+    logo_url: str | None
+    colours: dict
+    time_zone: str
+    working_week: list[int]
+    settings: dict
+
+
+class OrganisationUpdate(_In):
+    display_name: str | None = None
+    tagline: str | None = None
+    logo_url: str | None = None
+    colours: dict | None = None
+    time_zone: str | None = None
+    working_week: list[int] | None = None
+    settings: dict | None = None
+
+
+class BranchOut(_Out):
+    id: uuid.UUID
+    name: str
+    city: str | None
+    kind: str
+    archived_at: datetime | None
+
+
+class BranchIn(_In):
+    name: str
+    kind: str
+    city: str | None = None
+
+
+class DepartmentOut(_Out):
+    id: uuid.UUID
+    name: str
+    head_person_id: uuid.UUID | None
+
+
+class DepartmentIn(_In):
+    name: str
+
+
+class DepartmentHeadIn(_In):
+    person_id: uuid.UUID
+
+
+class RoleOut(_Out):
+    id: uuid.UUID
+    department_id: uuid.UUID
+    name: str
+    level: str
+
+
+class RoleIn(_In):
+    department_id: uuid.UUID
+    name: str
+    level: str
+
+
+class OptionValueOut(_Out):
+    id: uuid.UUID
+    label: str
+    position: int
+    archived_at: datetime | None
+
+
+class OptionListOut(_Out):
+    id: uuid.UUID
+    name: str
+    system: bool
+    template_code: str | None
+    values: list[OptionValueOut] = []
+
+
+class OptionListIn(_In):
+    name: str
+    values: list[str] = []
+
+
+class OptionListRename(_In):
+    name: str
+
+
+class OptionValueIn(_In):
+    label: str
+
+
+class OptionValueUpdate(_In):
+    label: str
+    position: int
+
+
+# --- people -----------------------------------------------------------------------------------
+
+
+class PersonOut(_Out):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    role_id: uuid.UUID
+    branch_id: uuid.UUID | None
+    status: str
+    away_from: date | None
+    away_until: date | None
+    stand_in_person_id: uuid.UUID | None
+    successor_person_id: uuid.UUID | None
+
+
+class MeOut(PersonOut):
+    level: str | None
+    organisation_id: uuid.UUID
+
+
+class PersonInvite(_In):
+    email: str
+    full_name: str
+    role_id: uuid.UUID
+    branch_id: uuid.UUID | None = None
+
+
+class PersonEdit(_In):
+    email: str
+    full_name: str
+    role_id: uuid.UUID
+    branch_id: uuid.UUID | None = None
+
+
+class DeactivateIn(_In):
+    successor_person_id: uuid.UUID | None = None
+
+
+class AwayIn(_In):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_: date = Field(alias="from")
+    until: date
+    stand_in_person_id: uuid.UUID | None = None
+
+
+# --- workspaces and workflow ------------------------------------------------------------------
+
+
+class WorkspaceOut(_Out):
+    id: uuid.UUID
+    name: str
+    template_code: str
+    template_version: int
+    item_label: str
+    item_one: str
+    reference_prefix: str
+    branch_ids: list[uuid.UUID]
+    modules: list[str]
+    archived_at: datetime | None
+
+
+class WorkspaceIn(_In):
+    name: str
+    template_code: str
+    branch_ids: list[uuid.UUID]
+
+
+class StageOut(_Out):
+    id: uuid.UUID
+    key: str
+    name: str
+    position: int
+
+
+class StepOut(_Out):
+    id: uuid.UUID
+    key: str
+    stage_id: uuid.UUID
+    name: str
+    department_id: uuid.UUID
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    target_days: int
+    after_keys: list[str]
+    critical: bool
+    automatic: bool
+    optional: bool
+    kit: str | None
+    position: int
+
+
+class WorkflowOut(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    number: int
+    status: str
+    published_at: datetime | None
+    stages: list[StageOut]
+    steps: list[StepOut]
+
+
+class StepAdd(_In):
+    stage_key: str
+    name: str
+    department_id: uuid.UUID
+    owner_role_id: uuid.UUID
+    target_days: int
+    after_keys: list[str] | None = None
+
+
+class StepEdit(_In):
+    name: str | None = None
+    department_id: uuid.UUID | None = None
+    owner_role_id: uuid.UUID | None = None
+    alternate_role_id: uuid.UUID | None = None
+    target_days: int | None = None
+    after_keys: list[str] | None = None
+    critical: bool | None = None
+    optional: bool | None = None
+    stage_key: str | None = None
+
+
+class StepMove(_In):
+    position: int
+
+
+class ProblemOut(BaseModel):
+    step_key: str | None
+    message: str
+
+
+# --- items and steps --------------------------------------------------------------------------
+
+
+class ItemCreate(_In):
+    branch_id: uuid.UUID
+    values: dict[str, Any] = {}
+
+
+class StepInstanceOut(BaseModel):
+    instance_id: uuid.UUID
+    step_id: uuid.UUID
+    step_key: str
+    step_name: str
+    status: str
+    owner_person_id: uuid.UUID | None
+    owner_source: str
+    opened_at: datetime | None
+    target_date: date | None
+    completed_at: datetime | None
+    done_on: date | None
+    completed_by: uuid.UUID | None
+    on_behalf_reason: str | None
+    backdated: bool
+    values: dict
+    escalation_level: int
+    lock_version: int
+
+
+class ItemOut(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    version_id: uuid.UUID
+    reference: str
+    branch_id: uuid.UUID
+    values: dict
+    key_date: date | None
+    key_date_changes: int
+    deadline: date | None
+    status: str
+    created_at: datetime
+    created_by: uuid.UUID | None
+    steps: list[StepInstanceOut]
+
+
+class ItemRowOut(_Out):
+    id: uuid.UUID
+    reference: str
+    branch_id: uuid.UUID
+    status: str
+    current_steps: list[str]
+    worst_level: int
+    key_date: date | None
+    deadline: date | None
+
+
+class ItemPage(BaseModel):
+    items: list[ItemRowOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class KeyDateIn(_In):
+    new_date: date
+    reason: str
+
+
+class CompleteIn(_In):
+    lock_version: int
+    values: dict[str, Any] = {}
+    done_on: date | None = None
+    on_behalf_reason: str | None = None
+
+
+class SkipIn(_In):
+    lock_version: int
+    on_behalf_reason: str | None = None
+
+
+class ReasonIn(_In):
+    reason: str
+
+
+class ReassignIn(_In):
+    to_person_id: uuid.UUID
+    reason: str
+
+
+class SendBackIn(_In):
+    to_step_key: str
+    reason: str
+
+
+class WaitingIn(_In):
+    waiting: bool
+    note: str | None = None
+
+
+class OpenedOut(BaseModel):
+    opened: list[StepInstanceOut]
+
+
+# --- views ------------------------------------------------------------------------------------
+
+
+class WorkRowOut(_Out):
+    instance_id: uuid.UUID
+    item_reference: str
+    step_name: str
+    target_date: date | None
+    overdue_days: int
+    level: int
+    waiting: bool
+
+
+class DepartmentLoadOut(BaseModel):
+    department_id: uuid.UUID
+    name: str
+    overdue_steps: int
+    longest_queue_step: str | None
+    longest_queue_days_over: int
+
+
+class HeadlineOut(BaseModel):
+    department_id: uuid.UUID
+    name: str
+    overdue_steps: int
+    total_overdue: int
+
+
+class BottlenecksOut(_Out):
+    by_department: list[DepartmentLoadOut]
+    headline: HeadlineOut | None
+
+
+class StepOnTimeOut(BaseModel):
+    step_key: str
+    step_name: str
+    completed: int
+    on_time: int
+    percent: float | None
+
+
+class OnTimeOut(_Out):
+    by_step: list[StepOnTimeOut]
+    by_item: float | None
+
+
+class AlertOut(_Out):
+    id: uuid.UUID
+    instance_id: uuid.UUID
+    item_id: uuid.UUID
+    level: int
+    opened_at: datetime
+    created_at: datetime
+    acknowledged_at: datetime | None
+
+
+# --- audit ------------------------------------------------------------------------------------
+
+
+class AuditEntryOut(_Out):
+    id: uuid.UUID
+    at: datetime
+    actor_person_id: uuid.UUID | None
+    actor_label: str
+    area: str
+    entity: str
+    entity_id: uuid.UUID | None
+    entity_label: str
+    action: str
+    changes: list[dict]
+    reason: str | None
+    workspace_id: uuid.UUID | None
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEntryOut]
+    total: int
+    page: int
+    page_size: int

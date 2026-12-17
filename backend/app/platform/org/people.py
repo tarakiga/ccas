@@ -6,10 +6,11 @@ can own the step, otherwise to whoever ``resolve_owner`` finds (alternate role
 holder, then the department head, then nobody).
 """
 
+import re
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.platform.audit.service import Actor, record
@@ -232,3 +233,128 @@ def _as_uuid(value, name: str) -> uuid.UUID:
         return uuid.UUID(str(value))
     except ValueError:
         raise ValidationFailed({name: "Invalid id"}) from None
+
+
+# --- listing, inviting, editing and first sign-in ---------------------------------------------
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def list_people(s: Session, *, include_deactivated: bool = False) -> list[Person]:
+    query = select(Person).order_by(Person.full_name, Person.email)
+    if not include_deactivated:
+        query = query.where(Person.status != "deactivated")
+    return list(s.scalars(query))
+
+
+def _clean_person_fields(
+    s: Session, *, email: str, full_name: str, exclude_id: uuid.UUID | None = None
+) -> tuple[str, str]:
+    errors: dict[str, str] = {}
+    email = (email or "").strip()
+    full_name = (full_name or "").strip()
+    if not _EMAIL.match(email) or len(email) > 320:
+        errors["email"] = "Enter a valid email address"
+    else:
+        taken = select(Person.id).where(func.lower(Person.email) == email.lower())
+        if exclude_id is not None:
+            taken = taken.where(Person.id != exclude_id)
+        if s.scalar(taken.limit(1)) is not None:
+            errors["email"] = "Someone in this organisation already uses this email"
+    if not full_name:
+        errors["full_name"] = "Name is required"
+    elif len(full_name) > 200:
+        errors["full_name"] = "Keep the name under 200 characters"
+    if errors:
+        raise ValidationFailed(errors)
+    return email, full_name
+
+
+def invite_person(
+    s: Session,
+    *,
+    actor: Actor,
+    email: str,
+    full_name: str,
+    role_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+) -> Person:
+    email, full_name = _clean_person_fields(s, email=email, full_name=full_name)
+    errors: dict[str, str] = {}
+    role = _fresh(s, Role, _as_uuid(role_id, "role_id"))
+    if role is None:
+        errors["role_id"] = "Unknown role"
+    branch = None
+    if branch_id is not None:
+        branch = _fresh(s, Branch, _as_uuid(branch_id, "branch_id"))
+        if branch is None or branch.archived_at is not None:
+            errors["branch_id"] = "Choose a branch that is not archived"
+    if errors:
+        raise ValidationFailed(errors)
+    person = Person(
+        organisation_id=role.organisation_id, email=email, full_name=full_name,
+        role_id=role.id, branch_id=branch.id if branch else None, status="invited",
+    )
+    s.add(person)
+    s.flush()
+    record(
+        s, actor=actor, area=AREA, entity="Person", entity_id=person.id,
+        entity_label=person.full_name, action="Invited",
+        changes=[("Email", None, email), ("Role", None, role.name),
+                 ("Branch", None, branch.name if branch else "All branches")],
+    )
+    return person
+
+
+def edit_person(
+    s: Session, *, actor: Actor, person_id: uuid.UUID, email: str, full_name: str
+) -> Person:
+    person = _person(s, person_id)
+    email, full_name = _clean_person_fields(
+        s, email=email, full_name=full_name, exclude_id=person.id
+    )
+    changes = []
+    if person.email != email:
+        changes.append(("Email", person.email, email))
+        person.email = email
+    if person.full_name != full_name:
+        changes.append(("Name", person.full_name, full_name))
+        person.full_name = full_name
+    s.flush()
+    if changes:
+        record(
+            s, actor=actor, area=AREA, entity="Person", entity_id=person.id,
+            entity_label=person.full_name, action="Changed", changes=changes,
+        )
+    return person
+
+
+def person_for_sign_in(
+    s: Session, *, auth0_sub: str, email: str | None, email_verified: bool
+) -> Person | None:
+    """The person signing in, by identity; an invited person is linked and activated on
+    first sign-in when the (verified) email matches. Returns None when nobody matches."""
+    person = s.scalars(select(Person).where(Person.auth0_sub == auth0_sub).limit(1)).first()
+    if person is not None or not email or not email_verified:
+        return person
+    person = s.scalars(
+        select(Person)
+        .where(
+            func.lower(Person.email) == email.strip().lower(),
+            Person.status == "invited",
+            Person.auth0_sub.is_(None),
+        )
+        .with_for_update()
+        .limit(1)
+    ).first()
+    if person is None:
+        return None
+    person.auth0_sub = auth0_sub
+    person.status = "active"
+    s.flush()
+    record(
+        s, actor=Actor(person_id=person.id, label=person.full_name), area=AREA,
+        entity="Person", entity_id=person.id, entity_label=person.full_name,
+        action="Signed in for the first time", changes=[("Status", "invited", "active")],
+    )
+    return person

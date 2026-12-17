@@ -161,3 +161,10 @@ def create_workspace(
         changes=[("Template", None, f"{tpl.code} v{tpl.version}")],
     )
     return ws
+
+
+def list_workspaces(s: Session, *, include_archived: bool = False) -> list[Workspace]:
+    query = select(Workspace).order_by(Workspace.name)
+    if not include_archived:
+        query = query.where(Workspace.archived_at.is_(None))
+    return list(s.scalars(query))

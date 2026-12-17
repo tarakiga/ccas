@@ -1,0 +1,77 @@
+"""Mapping platform errors to HTTP responses.
+
+``install_platform_error_handlers`` also gives FastAPI's own request
+validation errors the platform shape (``{"errors": {field: message}}``) on
+``/api/v2`` only; every other path keeps the handler that was installed before.
+"""
+
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.platform.errors import Conflict, Forbidden, InUseError, NotFound, ValidationFailed
+
+PREFIX = "/api/v2"
+
+_SECTIONS = {"body", "query", "path", "header", "cookie"}
+
+
+def _field(loc) -> str:
+    parts = [str(p) for p in loc]
+    if parts and parts[0] in _SECTIONS:
+        parts = parts[1:]
+    return ".".join(parts) or "request"
+
+
+def validation_errors(exc: RequestValidationError) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    for error in exc.errors():
+        errors.setdefault(_field(error.get("loc", ())), str(error.get("msg", "Invalid value")))
+    return errors
+
+
+def _detail(exc: Exception, default: str) -> str:
+    return str(exc) or default
+
+
+async def _not_found(request: Request, exc: NotFound) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": _detail(exc, "Not found")})
+
+
+async def _forbidden(request: Request, exc: Forbidden) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": _detail(exc, "Forbidden")})
+
+
+async def _conflict(request: Request, exc: Conflict) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": _detail(exc, "Conflict")})
+
+
+async def _in_use(request: Request, exc: InUseError) -> JSONResponse:
+    return JSONResponse(
+        status_code=409, content={"detail": _detail(exc, "In use"), "uses": list(exc.uses)}
+    )
+
+
+async def _validation_failed(request: Request, exc: ValidationFailed) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"errors": dict(exc.errors)})
+
+
+def install_platform_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(NotFound, _not_found)
+    app.add_exception_handler(Forbidden, _forbidden)
+    app.add_exception_handler(Conflict, _conflict)
+    app.add_exception_handler(InUseError, _in_use)
+    app.add_exception_handler(ValidationFailed, _validation_failed)
+
+    previous = app.exception_handlers.get(
+        RequestValidationError, request_validation_exception_handler
+    )
+
+    async def request_validation(request: Request, exc: RequestValidationError):
+        path = request.url.path
+        if path == PREFIX or path.startswith(PREFIX + "/"):
+            return JSONResponse(status_code=422, content={"errors": validation_errors(exc)})
+        return await previous(request, exc)
+
+    app.add_exception_handler(RequestValidationError, request_validation)

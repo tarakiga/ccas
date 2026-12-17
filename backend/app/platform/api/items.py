@@ -1,0 +1,177 @@
+"""Items and the actions on their steps."""
+
+import uuid
+
+from fastapi import Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.platform.api import schemas as sc
+from app.platform.api.routing import platform_api_router
+from app.platform.auth.identity import actor_for, current_person, tenant_session
+from app.platform.auth.levels import require
+from app.platform.items import manage
+from app.platform.items.complete import complete_step
+from app.platform.items.create import create_item
+from app.platform.items.models import StepInstance
+from app.platform.org.models import Person
+from app.platform.views.common import workspace_and_calendar
+from app.platform.views.item_detail import item_detail
+from app.platform.views.items_list import list_items
+from app.platform.workflow.models import Step
+
+router = platform_api_router()
+TAGS = ["platform: items"]
+# Step actions need a working level; auditors only read. Who may act on which
+# step (owner, role holder, department head, admin) is decided by the services.
+WORKER = require("1")
+
+
+def instance_out(s: Session, inst: StepInstance, step: Step | None = None) -> sc.StepInstanceOut:
+    step = step or s.get(Step, inst.step_id)
+    return sc.StepInstanceOut(
+        instance_id=inst.id, step_id=step.id, step_key=step.key, step_name=step.name,
+        status=inst.status, owner_person_id=inst.owner_person_id, owner_source=inst.owner_source,
+        opened_at=inst.opened_at, target_date=inst.target_date, completed_at=inst.completed_at,
+        done_on=inst.done_on, completed_by=inst.completed_by,
+        on_behalf_reason=inst.on_behalf_reason, backdated=inst.backdated, values=inst.values,
+        escalation_level=inst.escalation_level, lock_version=inst.lock_version,
+    )
+
+
+def item_out(s: Session, item_id: uuid.UUID) -> sc.ItemOut:
+    detail = item_detail(s, item_id)
+    item = detail.item
+    return sc.ItemOut(
+        id=item.id, workspace_id=item.workspace_id, version_id=item.version_id,
+        reference=item.reference, branch_id=item.branch_id, values=item.values,
+        key_date=item.key_date, key_date_changes=item.key_date_changes, deadline=item.deadline,
+        status=item.status, created_at=item.created_at, created_by=item.created_by,
+        steps=[instance_out(s, inst, step) for inst, step in detail.steps],
+    )
+
+
+@router.get("/workspaces/{workspace_id}/items", response_model=sc.ItemPage, tags=TAGS)
+def get_items(
+    workspace_id: uuid.UUID,
+    branch_id: uuid.UUID | None = None,
+    status_: str | None = Query(None, alias="status"),
+    department_id: uuid.UUID | None = None,
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+    sort: str = "risk",
+    person: Person = Depends(current_person),
+    s: Session = Depends(tenant_session),
+):
+    workspace_and_calendar(s, workspace_id)  # 404 for a workspace of another organisation
+    result = list_items(
+        s, workspace_id=workspace_id, branch_id=branch_id, status=status_,
+        department_id=department_id, q=q, page=page, page_size=page_size, sort=sort,
+    )
+    return sc.ItemPage(
+        items=[sc.ItemRowOut.model_validate(row) for row in result.items],
+        total=result.total, page=result.page, page_size=result.page_size,
+    )
+
+
+@router.post("/workspaces/{workspace_id}/items", response_model=sc.ItemOut,
+             status_code=status.HTTP_201_CREATED, tags=TAGS)
+def post_item(
+    workspace_id: uuid.UUID, body: sc.ItemCreate, person: Person = Depends(require("2")),
+    s: Session = Depends(tenant_session),
+):
+    item = create_item(
+        s, actor=actor_for(person), workspace_id=workspace_id, branch_id=body.branch_id,
+        values=body.values,
+    )
+    return item_out(s, item.id)
+
+
+@router.get("/items/{item_id}", response_model=sc.ItemOut, tags=TAGS)
+def get_item(
+    item_id: uuid.UUID, person: Person = Depends(current_person),
+    s: Session = Depends(tenant_session),
+):
+    return item_out(s, item_id)
+
+
+@router.put("/items/{item_id}/key-date", response_model=sc.ItemOut, tags=TAGS)
+def change_key_date(
+    item_id: uuid.UUID, body: sc.KeyDateIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    manage.change_key_date(
+        s, actor_person=person, item_id=item_id, new_date=body.new_date, reason=body.reason
+    )
+    return item_out(s, item_id)
+
+
+# --- step actions -----------------------------------------------------------------------------
+
+
+@router.post("/steps/{instance_id}/complete", response_model=sc.OpenedOut, tags=TAGS)
+def complete(
+    instance_id: uuid.UUID, body: sc.CompleteIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    opened = complete_step(
+        s, actor_person=person, instance_id=instance_id, lock_version=body.lock_version,
+        values=body.values, done_on=body.done_on, on_behalf_reason=body.on_behalf_reason,
+    )
+    return sc.OpenedOut(opened=[instance_out(s, inst) for inst in opened])
+
+
+@router.post("/steps/{instance_id}/skip", response_model=sc.OpenedOut, tags=TAGS)
+def skip(
+    instance_id: uuid.UUID, body: sc.SkipIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    opened = complete_step(
+        s, actor_person=person, instance_id=instance_id, lock_version=body.lock_version,
+        values={}, on_behalf_reason=body.on_behalf_reason, skip=True,
+    )
+    return sc.OpenedOut(opened=[instance_out(s, inst) for inst in opened])
+
+
+@router.post("/steps/{instance_id}/reassign", response_model=sc.StepInstanceOut, tags=TAGS)
+def reassign(
+    instance_id: uuid.UUID, body: sc.ReassignIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    inst = manage.reassign_step(
+        s, actor_person=person, instance_id=instance_id, to_person_id=body.to_person_id,
+        reason=body.reason,
+    )
+    return instance_out(s, inst)
+
+
+@router.post("/steps/{instance_id}/reopen", response_model=sc.StepInstanceOut, tags=TAGS)
+def reopen(
+    instance_id: uuid.UUID, body: sc.ReasonIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    inst = manage.reopen_step(s, actor_person=person, instance_id=instance_id, reason=body.reason)
+    return instance_out(s, inst)
+
+
+@router.post("/steps/{instance_id}/send-back", response_model=sc.StepInstanceOut, tags=TAGS)
+def send_back(
+    instance_id: uuid.UUID, body: sc.SendBackIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    inst = manage.send_back(
+        s, actor_person=person, instance_id=instance_id, to_step_key=body.to_step_key,
+        reason=body.reason,
+    )
+    return instance_out(s, inst)
+
+
+@router.post("/steps/{instance_id}/waiting", response_model=sc.StepInstanceOut, tags=TAGS)
+def waiting(
+    instance_id: uuid.UUID, body: sc.WaitingIn, person: Person = Depends(WORKER),
+    s: Session = Depends(tenant_session),
+):
+    inst = manage.set_waiting(
+        s, actor_person=person, instance_id=instance_id, waiting=body.waiting, note=body.note
+    )
+    return instance_out(s, inst)

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # owner role (cross-organisation listing). Optional; jobs fail clearly if unset.
     PLATFORM_DATABASE_URL: Optional[str] = None
     PLATFORM_OWNER_DATABASE_URL: Optional[str] = None
+    # Organisations are served at <subdomain>.<PLATFORM_DOMAIN>.
+    PLATFORM_DOMAIN: str = "localhost"
     
     # Redis
     REDIS_URL: str

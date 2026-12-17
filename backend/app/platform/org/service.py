@@ -3,15 +3,23 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.platform.audit.service import Actor, record
+from app.platform.audit.service import Actor, _current_organisation, record
 from app.platform.errors import Forbidden, InUseError, NotFound, ValidationFailed
-from app.platform.org.models import Branch, Department, OptionList, OptionValue, Person, Role
+from app.platform.org.models import (
+    BRANCH_KINDS,
+    ROLE_LEVELS,
+    Branch,
+    Department,
+    OptionList,
+    OptionValue,
+    Person,
+    Role,
+)
 from app.platform.workflow.models import Step, WorkflowVersion
 from app.platform.workspaces.models import Workspace
-
 
 AREA = "Organisation"
 
@@ -128,3 +136,193 @@ def set_department_head(
     _audit(s, actor, "Department", dept.id, dept.name, "Head changed",
            [("Head", previous.full_name if previous else None, person.full_name)])
     return dept
+
+
+# --- creating and editing structure -----------------------------------------------------------
+
+
+def _name(value, field: str = "name") -> str:
+    text_ = (value or "").strip()
+    if not text_:
+        raise ValidationFailed({field: "Name is required"})
+    if len(text_) > 200:
+        raise ValidationFailed({field: "Keep the name under 200 characters"})
+    return text_
+
+
+def _diff(row, changes: dict, labels: dict[str, str]) -> list[tuple[str, object, object]]:
+    """Apply ``changes`` to ``row``; return (label, before, after) for what really changed."""
+    out = []
+    for attr, new in changes.items():
+        old = getattr(row, attr)
+        if old != new:
+            out.append((labels[attr], old, new))
+            setattr(row, attr, new)
+    return out
+
+
+def list_branches(s: Session, *, include_archived: bool = False) -> list[Branch]:
+    query = select(Branch).order_by(Branch.name)
+    if not include_archived:
+        query = query.where(Branch.archived_at.is_(None))
+    return list(s.scalars(query))
+
+
+def _branch_fields(name, city, kind) -> dict:
+    if kind not in BRANCH_KINDS:
+        raise ValidationFailed({"kind": f"Choose one of {', '.join(BRANCH_KINDS)}"})
+    return {"name": _name(name), "city": (city or "").strip() or None, "kind": kind}
+
+
+def create_branch(
+    s: Session, *, actor: Actor, name: str, kind: str, city: str | None = None
+) -> Branch:
+    fields = _branch_fields(name, city, kind)
+    branch = Branch(organisation_id=_current_organisation(s), **fields)
+    s.add(branch)
+    s.flush()
+    _audit(s, actor, "Branch", branch.id, branch.name, "Created",
+           [("Name", None, branch.name), ("Kind", None, branch.kind)])
+    return branch
+
+
+def update_branch(
+    s: Session, branch_id: uuid.UUID, *, actor: Actor, name: str, kind: str,
+    city: str | None = None,
+) -> Branch:
+    branch = _get(s, Branch, branch_id)
+    changes = _diff(branch, _branch_fields(name, city, kind),
+                    {"name": "Name", "city": "City", "kind": "Kind"})
+    s.flush()
+    if changes:
+        _audit(s, actor, "Branch", branch.id, branch.name, "Changed", changes)
+    return branch
+
+
+def list_departments(s: Session) -> list[Department]:
+    return list(s.scalars(select(Department).order_by(Department.name)))
+
+
+def create_department(s: Session, *, actor: Actor, name: str) -> Department:
+    dept = Department(organisation_id=_current_organisation(s), name=_name(name))
+    s.add(dept)
+    s.flush()
+    _audit(s, actor, "Department", dept.id, dept.name, "Created", [("Name", None, dept.name)])
+    return dept
+
+
+def rename_department(s: Session, department_id: uuid.UUID, *, actor: Actor, name: str) -> Department:
+    dept = _get(s, Department, department_id)
+    changes = _diff(dept, {"name": _name(name)}, {"name": "Name"})
+    s.flush()
+    if changes:
+        _audit(s, actor, "Department", dept.id, dept.name, "Renamed", changes)
+    return dept
+
+
+def list_roles(s: Session) -> list[Role]:
+    return list(s.scalars(select(Role).order_by(Role.name)))
+
+
+def _role_fields(s: Session, department_id, name, level) -> dict:
+    errors = {}
+    if level not in ROLE_LEVELS:
+        errors["level"] = f"Choose one of {', '.join(ROLE_LEVELS)}"
+    if department_id is None or s.get(Department, department_id) is None:
+        errors["department_id"] = "Unknown department"
+    if errors:
+        raise ValidationFailed(errors)
+    return {"department_id": department_id, "name": _name(name), "level": level}
+
+
+def create_role(
+    s: Session, *, actor: Actor, department_id: uuid.UUID, name: str, level: str
+) -> Role:
+    role = Role(organisation_id=_current_organisation(s),
+                **_role_fields(s, department_id, name, level))
+    s.add(role)
+    s.flush()
+    _audit(s, actor, "Role", role.id, role.name, "Created",
+           [("Name", None, role.name), ("Level", None, role.level)])
+    return role
+
+
+def update_role(
+    s: Session, role_id: uuid.UUID, *, actor: Actor, department_id: uuid.UUID, name: str,
+    level: str,
+) -> Role:
+    role = _get(s, Role, role_id)
+    fields = _role_fields(s, department_id, name, level)
+    before_dept = s.get(Department, role.department_id)
+    changes = _diff(role, fields, {"department_id": "Department", "name": "Name", "level": "Level"})
+    changes = [
+        (label, before_dept.name, s.get(Department, after).name) if label == "Department"
+        else (label, before, after)
+        for label, before, after in changes
+    ]
+    s.flush()
+    if changes:
+        _audit(s, actor, "Role", role.id, role.name, "Changed", changes)
+    return role
+
+
+def list_option_lists(s: Session) -> list[tuple[OptionList, list[OptionValue]]]:
+    lists = list(s.scalars(select(OptionList).order_by(OptionList.name)))
+    values = list(s.scalars(select(OptionValue).order_by(OptionValue.position, OptionValue.label)))
+    by_list: dict[uuid.UUID, list[OptionValue]] = {}
+    for v in values:
+        by_list.setdefault(v.list_id, []).append(v)
+    return [(ol, by_list.get(ol.id, [])) for ol in lists]
+
+
+def create_option_list(
+    s: Session, *, actor: Actor, name: str, values: list[str] = ()
+) -> OptionList:
+    option_list = OptionList(organisation_id=_current_organisation(s), name=_name(name))
+    s.add(option_list)
+    s.flush()
+    _audit(s, actor, "Option list", option_list.id, option_list.name, "Created",
+           [("Name", None, option_list.name)])
+    for label in values:
+        add_option_value(s, option_list.id, actor=actor, label=label)
+    return option_list
+
+
+def add_option_value(
+    s: Session, list_id: uuid.UUID, *, actor: Actor, label: str
+) -> OptionValue:
+    option_list = _get(s, OptionList, list_id)
+    position = s.scalar(
+        select(func.coalesce(func.max(OptionValue.position) + 1, 0))
+        .where(OptionValue.list_id == option_list.id)
+    )
+    value = OptionValue(
+        organisation_id=option_list.organisation_id, list_id=option_list.id,
+        label=_name(label, "label"), position=position,
+    )
+    s.add(value)
+    s.flush()
+    _audit(s, actor, "Option value", value.id, value.label, "Created",
+           [("List", None, option_list.name), ("Label", None, value.label)])
+    return value
+
+
+def update_option_value(
+    s: Session, value_id: uuid.UUID, *, actor: Actor, label: str, position: int
+) -> OptionValue:
+    value = _get(s, OptionValue, value_id)
+    if position < 0:
+        raise ValidationFailed({"position": "Must not be negative"})
+    changes = _diff(value, {"label": _name(label, "label"), "position": position},
+                    {"label": "Label", "position": "Position"})
+    s.flush()
+    if changes:
+        _audit(s, actor, "Option value", value.id, value.label, "Changed", changes)
+    return value
+
+
+def option_values(s: Session, list_id: uuid.UUID) -> list[OptionValue]:
+    return list(s.scalars(
+        select(OptionValue).where(OptionValue.list_id == list_id)
+        .order_by(OptionValue.position, OptionValue.label)
+    ))

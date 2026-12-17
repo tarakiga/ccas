@@ -23,6 +23,7 @@ from app.api.v1.exceptions import (
 )
 from app.exceptions import ConcurrentModificationError
 from app.middleware import RequestIDMiddleware, MetricsMiddleware
+from app.platform.api import install_platform_error_handlers, platform_router
 
 # Setup logging before anything else
 setup_logging()
@@ -160,6 +161,8 @@ app.add_exception_handler(PermissionError, authorization_exception_handler)
 app.add_exception_handler(IntegrityError, integrity_exception_handler)
 app.add_exception_handler(ConcurrentModificationError, conflict_exception_handler)
 app.add_exception_handler(Exception, generic_exception_handler)
+# Platform (/api/v2) errors; also gives /api/v2 request validation errors the platform shape.
+install_platform_error_handlers(app)
 
 
 @app.get(
@@ -192,3 +195,4 @@ async def root():
 
 # Include API routers
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+app.include_router(platform_router, prefix="/api/v2")
