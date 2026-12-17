@@ -32,6 +32,10 @@ class IdentityProvider(Protocol):
         """Send an invitation to join the provider's organisation."""
         ...
 
+    def delete_organisation(self, provider_org_id: str) -> None:
+        """Remove the provider's organisation (undoing a create whose save failed)."""
+        ...
+
 
 class FakeIdentityProvider:
     """Records calls instead of making them. Set ``fail`` to make every call raise."""
@@ -39,7 +43,9 @@ class FakeIdentityProvider:
     def __init__(self) -> None:
         self.organisations: list[dict] = []
         self.invites: list[dict] = []
+        self.deleted: list[str] = []
         self.fail = False
+        self.fail_invite = False
 
     def _check(self) -> None:
         if self.fail:
@@ -58,9 +64,15 @@ class FakeIdentityProvider:
 
     def invite(self, provider_org_id: str, email: str, inviter_name: str) -> None:
         self._check()
+        if self.fail_invite:
+            raise IdentityProviderUnavailable("fake identity provider set to fail invites")
         self.invites.append(
             {"provider_org_id": provider_org_id, "email": email, "inviter_name": inviter_name}
         )
+
+    def delete_organisation(self, provider_org_id: str) -> None:
+        self.organisations = [o for o in self.organisations if o["id"] != provider_org_id]
+        self.deleted.append(provider_org_id)
 
 
 # Our colour names -> Auth0 organisation branding colour names.
@@ -99,7 +111,9 @@ class Auth0IdentityProvider:
 
     # --- plumbing --------------------------------------------------------------------------
 
-    def _request(self, method: str, path: str, *, json: dict, auth: bool = True) -> dict:
+    def _request(
+        self, method: str, path: str, *, json: dict | None = None, auth: bool = True
+    ) -> dict:
         headers = {"Authorization": f"Bearer {self._access_token()}"} if auth else {}
         try:
             response = self._http.request(method, f"{self._base}{path}", json=json,
@@ -161,3 +175,6 @@ class Auth0IdentityProvider:
             "inviter": {"name": inviter_name}, "invitee": {"email": email},
             "client_id": self._app_client_id, "send_invitation_email": True,
         })
+
+    def delete_organisation(self, provider_org_id: str) -> None:
+        self._request("DELETE", f"/api/v2/organizations/{quote(provider_org_id, safe='')}")

@@ -113,6 +113,9 @@ def test_staff_creates_organisation_and_invites_admin(staff, owner_engine):
         ).all()
         assert {a.action for a in audit} == {"Organisation created", "Admin invited"}
         assert {a.actor_label for a in audit} == {STAFF_LABEL}
+        created = next(a for a in audit if a.action == "Organisation created")
+        assert {"field": "Department", "before": None, "after": "Administration"} in created.changes
+        assert {"field": "Role", "before": None, "after": "Administrator"} in created.changes
 
 
 def test_reserved_subdomain_is_refused(staff, owner_engine):
@@ -238,15 +241,22 @@ def test_resend_invitation(staff, owner_engine):
     assert r.status_code == 404
 
 
-def test_list_templates_with_versions(staff):
-    r = staff_call(staff, "GET", "/templates")
-    assert r.status_code == 200, r.text
+def test_list_templates_with_versions(staff, monkeypatch):
     from app.platform.templates import registry
 
-    expected = {t.code for t in registry.available()}
-    assert {t["code"] for t in r.json()} == expected
-    for t in r.json():
-        assert t["version"] == max(t["versions"])
+    starter = registry.get("starter")
+    assert registry.versions("starter") == [1]
+    assert registry.versions("no-such-template") == []
+    # Two versions of a non-internal template alongside the internal starter.
+    demo_v1 = starter.model_copy(update={"code": "demo", "version": 1, "category": "general",
+                                         "name": "Demo"})
+    demo_v2 = demo_v1.model_copy(update={"version": 2})
+    monkeypatch.setattr(registry, "_cache", {("starter", 1): starter, ("demo", 1): demo_v1,
+                                             ("demo", 2): demo_v2})
+    r = staff_call(staff, "GET", "/templates")
+    assert r.status_code == 200, r.text
+    assert r.json() == [{"code": "demo", "name": "Demo", "category": "general",
+                         "blurb": starter.blurb, "version": 2, "versions": [1, 2]}]
 
 
 def test_service_sets_tenant_for_audit(owner_db):
@@ -332,10 +342,102 @@ def test_auth0_provider_failure_is_unavailable():
 
 
 def test_provider_chosen_from_settings(monkeypatch):
-    monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_ID", None)
-    monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_SECRET", None)
+    monkeypatch.setattr(staff_api, "_auth0", {})  # no cached client leaks out of this test
+    for key in ("AUTH0_MGMT_CLIENT_ID", "AUTH0_MGMT_CLIENT_SECRET", "AUTH0_APP_CLIENT_ID"):
+        monkeypatch.setattr(settings, key, None)
+    monkeypatch.setattr(settings, "DEBUG", True)
     assert isinstance(staff_api.identity_provider(), FakeIdentityProvider)
+    monkeypatch.setattr(settings, "DEBUG", False)
+    with pytest.raises(IdentityProviderUnavailable):
+        staff_api.identity_provider()
     monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_ID", "id")
     monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_SECRET", "secret")
+    with pytest.raises(IdentityProviderUnavailable):  # no application client id
+        staff_api.identity_provider()
     monkeypatch.setattr(settings, "AUTH0_APP_CLIENT_ID", "app")
-    assert isinstance(staff_api.identity_provider(), Auth0IdentityProvider)
+    provider = staff_api.identity_provider()
+    assert isinstance(provider, Auth0IdentityProvider)
+    assert staff_api.identity_provider() is provider
+
+
+def test_unconfigured_provider_outside_debug_is_502(staff, owner_engine, monkeypatch):
+    app.dependency_overrides.pop(staff_api.identity_provider)
+    monkeypatch.setattr(staff_api, "_auth0", {})
+    monkeypatch.setattr(settings, "DEBUG", False)
+    for key in ("AUTH0_MGMT_CLIENT_ID", "AUTH0_MGMT_CLIENT_SECRET", "AUTH0_APP_CLIENT_ID"):
+        monkeypatch.setattr(settings, key, None)
+    body = _body()
+    r = staff_call(staff, "POST", "/organisations", json=body)
+    assert r.status_code == 502
+    assert r.json() == {"detail": "Identity provider unavailable"}
+    assert _org_count(owner_engine, body["subdomain"]) == 0
+    # Management credentials without the application client id: still 502, not 500.
+    monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_ID", "id")
+    monkeypatch.setattr(settings, "AUTH0_MGMT_CLIENT_SECRET", "secret")
+    r = staff_call(staff, "POST", "/organisations", json=body)
+    assert r.status_code == 502
+    assert _org_count(owner_engine, body["subdomain"]) == 0
+
+
+def test_invite_failure_removes_provider_organisation(staff, owner_engine):
+    staff.provider.fail_invite = True
+    body = _body()
+    r = staff_call(staff, "POST", "/organisations", json=body)
+    assert r.status_code == 502
+    assert staff.provider.organisations == []
+    assert len(staff.provider.deleted) == 1
+    assert _org_count(owner_engine, body["subdomain"]) == 0
+
+
+def test_commit_failure_removes_provider_organisation(staff, owner_engine, monkeypatch):
+    from sqlalchemy import event
+    from sqlalchemy.exc import IntegrityError
+
+    original = staff_service.create_organisation
+
+    def failing_commit(s, **kw):
+        org = original(s, **kw)
+
+        def boom(session):
+            raise IntegrityError("COMMIT", {}, Exception("lost a race"))
+
+        event.listen(s, "before_commit", boom, once=True)
+        return org
+
+    monkeypatch.setattr(staff_service, "create_organisation", failing_commit)
+    body = _body()
+    r = staff_call(staff, "POST", "/organisations", json=body)
+    assert r.status_code == 409, r.text
+    assert staff.provider.organisations == []
+    assert len(staff.provider.deleted) == 1
+    assert _org_count(owner_engine, body["subdomain"]) == 0
+
+
+def test_resend_refused_for_inactive_organisation(staff, owner_engine):
+    from sqlalchemy import text
+
+    created = _create(staff)
+    org_id = created.json()["id"]
+    with owner_engine.begin() as conn:
+        conn.execute(text("UPDATE organisation SET status = 'suspended' WHERE id = :o"),
+                     {"o": org_id})
+    r = staff_call(staff, "POST", f"/organisations/{org_id}/resend-invitation")
+    assert r.status_code == 409
+    assert len(staff.provider.invites) == 1
+
+
+def test_auth0_provider_delete_organisation():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/oauth/token":
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 86400})
+        return httpx.Response(204)
+
+    provider = Auth0IdentityProvider(
+        domain="tenant.example.auth0.com", client_id="mgmt-id", client_secret="mgmt-secret",
+        app_client_id="app-id", transport=httpx.MockTransport(handler),
+    )
+    provider.delete_organisation("org_abc123")
+    assert (seen[1].method, seen[1].url.path) == ("DELETE", "/api/v2/organizations/org_abc123")

@@ -7,6 +7,8 @@ services' own checks could not see) into 409 ``{"detail": ...}``; every other
 path keeps the handler that was installed before.
 """
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +17,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.platform.errors import Conflict, Forbidden, InUseError, NotFound, ValidationFailed
 from app.platform.staff.identity_provider import IdentityProviderUnavailable
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "/api/v2"
 
@@ -62,6 +66,8 @@ async def _validation_failed(request: Request, exc: ValidationFailed) -> JSONRes
 
 
 async def _provider_unavailable(request: Request, exc: IdentityProviderUnavailable) -> JSONResponse:
+    logger.warning("identity provider unavailable on %s %s: %s: %s", request.method,
+                   request.url.path, type(exc).__name__, exc)
     return JSONResponse(status_code=502, content={"detail": "Identity provider unavailable"})
 
 
@@ -93,6 +99,11 @@ def install_platform_error_handlers(app: FastAPI) -> None:
 
     async def integrity(request: Request, exc: IntegrityError):
         if _is_platform(request):
+            # Class and constraint only: the driver's message can carry row values.
+            orig = getattr(exc, "orig", None)
+            constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+            logger.warning("integrity error on %s %s: %s (%s, constraint %s)", request.method,
+                           request.url.path, type(exc).__name__, type(orig).__name__, constraint)
             return JSONResponse(
                 status_code=409, content={"detail": "That conflicts with existing data"}
             )

@@ -30,6 +30,7 @@ from app.platform.staff.identity_provider import (
     Auth0IdentityProvider,
     FakeIdentityProvider,
     IdentityProvider,
+    IdentityProviderUnavailable,
 )
 from app.platform.templates import registry
 
@@ -73,19 +74,27 @@ _auth0: dict[tuple, Auth0IdentityProvider] = {}
 
 
 def identity_provider() -> IdentityProvider:
-    """Auth0 when management credentials are configured; otherwise a recording fake."""
+    """Auth0 when fully configured. The recording fake only in development (``DEBUG``);
+    anywhere else missing configuration is ``IdentityProviderUnavailable`` (502)."""
     from app.config import settings
 
     client_id, secret = settings.AUTH0_MGMT_CLIENT_ID, settings.AUTH0_MGMT_CLIENT_SECRET
-    if not (client_id and secret):
-        if not _fake_provider.organisations and not _fake_provider.invites:
-            logger.warning("AUTH0_MGMT_CLIENT_ID/SECRET unset: identity provider calls are faked")
-        return _fake_provider
-    key = (settings.AUTH0_DOMAIN, client_id, secret, settings.AUTH0_APP_CLIENT_ID)
+    app_client_id = settings.AUTH0_APP_CLIENT_ID
+    if not (client_id and secret and app_client_id and settings.AUTH0_DOMAIN):
+        if settings.DEBUG:
+            if not _fake_provider.organisations and not _fake_provider.invites:
+                logger.warning("Auth0 management settings incomplete: provider calls are faked")
+            return _fake_provider
+        logger.warning(
+            "identity provider not configured: set AUTH0_MGMT_CLIENT_ID, "
+            "AUTH0_MGMT_CLIENT_SECRET and AUTH0_APP_CLIENT_ID"
+        )
+        raise IdentityProviderUnavailable("identity provider not configured")
+    key = (settings.AUTH0_DOMAIN, client_id, secret, app_client_id)
     if key not in _auth0:
         _auth0[key] = Auth0IdentityProvider(
             domain=settings.AUTH0_DOMAIN, client_id=client_id, client_secret=secret,
-            app_client_id=settings.AUTH0_APP_CLIENT_ID or "",
+            app_client_id=app_client_id,
         )
     return _auth0[key]
 
@@ -103,7 +112,15 @@ def create_organisation(
     org = service.create_organisation(s, provider=provider, **body.model_dump())
     s.flush()
     s.refresh(org)
-    return sc.StaffOrganisationOut.model_validate(org)
+    out = sc.StaffOrganisationOut.model_validate(org)
+    # Commit here (PlatformRoute's own commit is then a no-op) so that a failed
+    # commit can undo the organisation already created at the provider.
+    try:
+        s.commit()
+    except Exception:
+        service.compensate(provider, out.identity_org_id)
+        raise
+    return out
 
 
 @router.get("/organisations", response_model=list[sc.StaffOrganisationSummary])

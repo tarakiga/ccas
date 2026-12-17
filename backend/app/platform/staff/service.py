@@ -8,6 +8,7 @@ here commits; the caller commits after every step, including the identity
 provider calls, has succeeded.
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -30,6 +31,8 @@ from app.platform.tenancy.service import (
     working_week_problem,
 )
 from app.platform.workspaces.models import Workspace
+
+logger = logging.getLogger(__name__)
 
 AREA = "Organisation"
 STAFF = Actor(person_id=None, label=STAFF_LABEL)
@@ -60,6 +63,19 @@ def _provider_call(fn, *args):
         raise
     except Exception as exc:  # any provider failure means: not created, nothing saved
         raise IdentityProviderUnavailable(str(exc)) from exc
+
+
+def compensate(provider: IdentityProvider, provider_org_id: str | None) -> None:
+    """Best effort: remove an organisation created at the provider whose save failed."""
+    if not provider_org_id:
+        return
+    try:
+        provider.delete_organisation(provider_org_id)
+    except Exception as exc:  # the original failure matters more; leave a trace
+        logger.warning(
+            "could not remove identity provider organisation %s after a failed create: %s: %s",
+            provider_org_id, type(exc).__name__, exc,
+        )
 
 
 def _validate(
@@ -165,21 +181,25 @@ def create_organisation(
         s, actor=STAFF, area=AREA, entity="Organisation", entity_id=org.id,
         entity_label=org.display_name, action="Organisation created",
         changes=[("Name", None, org.name), ("Address", None, org.subdomain),
-                 ("Time zone", None, org.time_zone), ("Working week", None, org.working_week)],
+                 ("Time zone", None, org.time_zone), ("Working week", None, org.working_week),
+                 ("Department", None, department.name), ("Role", None, role.name)],
     )
 
     provider_org_id = _provider_call(
         provider.create_organisation, org.subdomain, org.display_name, org.logo_url, org.colours
     )
-    org.identity_org_id = provider_org_id
-    _provider_call(provider.invite, provider_org_id, admin.email, STAFF_LABEL)
-    s.flush()
-
-    record(
-        s, actor=STAFF, area="People", entity="Person", entity_id=admin.id,
-        entity_label=admin.full_name, action=ADMIN_INVITED,
-        changes=[("Email", None, admin.email), ("Role", None, role.name)],
-    )
+    try:
+        org.identity_org_id = provider_org_id
+        _provider_call(provider.invite, provider_org_id, admin.email, STAFF_LABEL)
+        s.flush()
+        record(
+            s, actor=STAFF, area="People", entity="Person", entity_id=admin.id,
+            entity_label=admin.full_name, action=ADMIN_INVITED,
+            changes=[("Email", None, admin.email), ("Role", None, role.name)],
+        )
+    except Exception:
+        compensate(provider, provider_org_id)
+        raise
     return org
 
 
@@ -190,6 +210,8 @@ def resend_invitation(
     org = s.get(Organisation, organisation_id)
     if org is None:
         raise NotFound("organisation not found")
+    if org.status != "active":
+        raise Conflict("This organisation is not active")
     set_tenant(s, org.id)
     first_admin_id = s.scalar(
         select(AuditEntry.entity_id)
