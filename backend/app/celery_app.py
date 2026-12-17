@@ -13,7 +13,11 @@ celery_app = Celery(
     "customs_clearance",
     broker=settings.celery_broker,
     backend=settings.celery_backend,
-    include=["app.tasks.alert_tasks", "app.tasks.email_tasks"]
+    include=[
+        "app.tasks.alert_tasks",
+        "app.tasks.email_tasks",
+        "app.platform.escalation.tasks",
+    ]
 )
 
 # Configure Celery
@@ -60,6 +64,16 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.email_tasks.process_email_notifications_task",
         "schedule": crontab(minute="*/5"),
         "options": {"queue": "emails", "priority": 7},
+    },
+    # Platform: raise escalation levels every 5 minutes
+    "platform-escalation-tick": {
+        "task": "platform.escalation.tick",
+        "schedule": crontab(minute="*/5"),
+    },
+    # Platform: hourly; sends the digest to people whose local time is 07:00
+    "platform-escalation-digest": {
+        "task": "platform.escalation.digest",
+        "schedule": crontab(minute=0),
     },
 }
 

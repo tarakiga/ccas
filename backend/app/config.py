@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 20
     DB_MAX_OVERFLOW: int = 10
     DB_ECHO: bool = False
+
+    # Platform databases (background jobs): runtime role (RLS applies) and
+    # owner role (cross-organisation listing). Optional; jobs fail clearly if unset.
+    PLATFORM_DATABASE_URL: Optional[str] = None
+    PLATFORM_OWNER_DATABASE_URL: Optional[str] = None
     
     # Redis
     REDIS_URL: str
