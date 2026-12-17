@@ -227,3 +227,59 @@ def test_deadline_is_key_date_plus_configured_days(db, org, branch, monkeypatch)
         values={"due": "2027-02-07"},
     )
     assert item.deadline == date(2027, 2, 21)
+
+
+def test_created_entry_records_initial_values(db, org, branch, ws):
+    make_person(db, org, "Requester", "Rana", branch=branch)
+    item = _create(db, ws, branch, datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc))
+    [entry] = db.scalars(
+        select(AuditEntry).where(AuditEntry.entity_id == item.id, AuditEntry.action == "Created")
+    )
+    assert entry.changes == [
+        {"field": "Summary", "before": None, "after": "New laptop"},
+        {"field": "Needed by", "before": None, "after": "2027-02-01"},
+    ]
+
+
+ALL_AUTOMATIC = """
+code: allauto
+version: 1
+name: All automatic
+item_label: Jobs
+item_one: Job
+reference_prefix: AUT
+category: internal
+departments:
+  - key: ops
+    name: Ops
+    roles:
+      - {name: Operator, level: 2}
+stages:
+  - {key: s1, name: Stage}
+steps:
+  - {key: one, stage: s1, name: One, department: ops, owner_role: Operator, target_days: 0, after: [], automatic: true}
+  - {key: two, stage: s1, name: Two, department: ops, owner_role: Operator, target_days: 0, automatic: true}
+on_time:
+  mode: working
+  clock: previous_step
+  goal_percent: 90
+  max_key_date_changes: 2
+"""
+
+
+def test_item_finished_at_creation_gets_a_completed_entry(db, org, branch, monkeypatch):
+    tpl = registry.load_text(ALL_AUTOMATIC)
+    monkeypatch.setattr(registry, "_cache", {**registry._all(), ("allauto", 1): tpl})
+    ws = make_workspace(db, [branch], template_code="allauto", name="Auto")
+    item = _create(db, ws, branch, datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc), values={})
+    assert item.status == "done"
+    actions = [
+        e.action for e in db.scalars(
+            select(AuditEntry).where(AuditEntry.entity_id == item.id).order_by(AuditEntry.at)
+        )
+    ]
+    assert sorted(actions) == ["Completed", "Created"]
+    [done] = db.scalars(
+        select(AuditEntry).where(AuditEntry.entity_id == item.id, AuditEntry.action == "Completed")
+    )
+    assert done.changes == [{"field": "Status", "before": "open", "after": "done"}]

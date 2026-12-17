@@ -594,3 +594,25 @@ def test_key_date_of_a_done_item_cannot_change(db, item, people):
             db, actor_person=people.boss, item_id=item.id, new_date=date(2027, 2, 2),
             reason="x", now=NOW,
         )
+
+
+def test_key_date_moved_earlier_leaves_raising_to_the_tick(db, org, branch, monkeypatch, people):
+    ws = _workspace(db, branch, monkeypatch, "mnge", "key_date")
+    item = create_item(
+        db, actor=ACTOR, workspace_id=ws.id, branch_id=branch.id,
+        values={"due": "2027-02-01"}, now=NOW,
+    )
+    a = _inst(db, item, "a")
+    assert a.escalation_level == 0
+    # Key date 2026-12-28: target 2026-12-29, three working days overdue on TODAY.
+    change_key_date(
+        db, actor_person=people.head, item_id=item.id, new_date=date(2026, 12, 28),
+        reason="Earlier", now=NOW,
+    )
+    db.refresh(a)
+    assert a.target_date == date(2026, 12, 29)
+    assert a.escalation_level == 0  # only the tick raises levels (and alerts)
+    alerts = evaluate(db, organisation_id=org.id, now=NOW)
+    db.refresh(a)
+    assert a.escalation_level >= 3
+    assert {al.instance_id for al in alerts} == {a.id}

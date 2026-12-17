@@ -203,7 +203,15 @@ def test_stale_lock_version_conflicts(db, item, operator):
         _complete(db, operator, _inst(db, item, "last"), values={})
 
 
+def _opened_monday(db, inst):
+    """Pretend the step opened the day before, so it can be backdated to then."""
+    inst.opened_at = datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    db.flush()
+    return inst
+
+
 def test_backdated_completion_is_flagged(db, item, operator):
+    _opened_monday(db, _inst(db, item, "first"))
     first = _inst(db, item, "first")
     _complete(db, operator, first, done_on=date(2027, 1, 4))
     first = _inst(db, item, "first")
@@ -376,5 +384,13 @@ def test_successor_target_uses_done_on_of_predecessors(db, item, operator, monke
         return real(cal, workspace, step, **kw)
 
     monkeypatch.setattr(create_mod, "target_for", spy)
-    _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
+    _complete(db, operator, _opened_monday(db, _inst(db, item, "first")), done_on=date(2027, 1, 4))
     assert ("extra", date(2027, 1, 4)) in seen
+
+
+def test_completion_date_before_the_step_opened_is_refused(db, item, operator):
+    # The step opened on TODAY (local date of NOW); the day before is too early.
+    with pytest.raises(ValidationFailed) as exc:
+        _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
+    assert "done_on" in exc.value.errors
+    _complete(db, operator, _inst(db, item, "first"), done_on=TODAY)

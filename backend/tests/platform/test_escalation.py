@@ -505,3 +505,50 @@ def test_organisation_settings_refuse_an_invalid_ladder(db, org):
         db, actor=ACTOR, changes={"settings": {"ladder": {"late_after_days": 2}}}
     )
     assert org.settings == {"ladder": {"late_after_days": 2}}
+
+
+# --- a tick never alerts on a step being completed concurrently ---------------------------------
+
+
+def test_tick_skips_steps_on_an_item_locked_by_someone_else(owner_engine, app_engine, monkeypatch):
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from app.platform.items.models import Item
+    from app.platform.tenancy.rls import set_tenant
+    from tests.platform.test_api import _cleanup
+
+    tpl = registry.load_text(TEMPLATE.format(code="escl"))
+    monkeypatch.setattr(registry, "_cache", {**registry._all(), ("escl", 1): tpl})
+    org_id = None
+    try:
+        with Session(owner_engine) as seed:
+            org = make_org(seed)
+            org_id = org.id
+            branch = make_branch(seed, org)
+            ws = make_workspace(seed, [branch], template_code="escl", name="Jobs")
+            make_person(seed, org, "Operator", "Omar", branch=branch)
+            it = create_item(
+                seed, actor=ACTOR, workspace_id=ws.id, branch_id=branch.id,
+                values={"due": "2027-02-01"}, now=at(MON),
+            )
+            for key in ("short", "long"):
+                _inst(seed, it, key).target_date = TARGET
+            item_id = it.id
+            seed.commit()
+
+        with Session(app_engine) as holder, Session(app_engine) as ticker:
+            set_tenant(holder, org_id)
+            # A completion in progress holds the item row.
+            holder.scalars(select(Item).where(Item.id == item_id).with_for_update()).one()
+            set_tenant(ticker, org_id)
+            ticker.execute(text("SET LOCAL lock_timeout = '3s'"))
+            assert evaluate(ticker, organisation_id=org_id, now=at(WED)) == []
+            ticker.rollback()
+            holder.rollback()
+            set_tenant(ticker, org_id)
+            assert len(evaluate(ticker, organisation_id=org_id, now=at(WED))) > 0
+            ticker.rollback()
+    finally:
+        if org_id is not None:
+            _cleanup(owner_engine, org_id)

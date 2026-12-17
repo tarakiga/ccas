@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.platform.audit.models import AuditEntry
-from app.platform.errors import NotFound, ValidationFailed
+from app.platform.errors import Conflict, NotFound, ValidationFailed
 from app.platform.items.create import create_item
 from app.platform.items.models import StepInstance
 from app.platform.org.models import Branch, Department, Person, Role
@@ -285,3 +285,41 @@ def test_escalation_run_sweeps_first(db, org, branch, ws):
     db.flush()
     evaluate(db, organisation_id=org.id, now=NOW)
     assert _inst(db, item, "a").owner_person_id == olga.id
+
+
+# --- the last active administrator ---------------------------------------------------------------
+
+LAST_ADMIN = "at least one active administrator"
+
+
+def _admin_role(db, org, name="Boss"):
+    ops = db.scalar(select(Department).where(Department.name == "Ops"))
+    r = Role(organisation_id=org.id, department_id=ops.id, name=name, level="admin")
+    db.add(r)
+    db.flush()
+    return r
+
+
+def test_last_active_admin_cannot_be_deactivated_or_demoted(db, org, branch, ws):
+    _admin_role(db, org)
+    other_admin_role = _admin_role(db, org, "Director")
+    ada = make_person(db, org, "Boss", "Ada")
+    operator = db.scalar(select(Role).where(Role.name == "Operator"))
+    with pytest.raises(Conflict, match=LAST_ADMIN):
+        deactivate_person(db, actor=ACTOR, person_id=ada.id, successor_person_id=None, now=NOW)
+    with pytest.raises(Conflict, match=LAST_ADMIN):
+        change_role(db, actor=ACTOR, person_id=ada.id, role_id=operator.id, branch_id=None,
+                    now=NOW)
+    assert db.get(Person, ada.id).status == "active"
+    # Another admin-level role is not a demotion.
+    change_role(db, actor=ACTOR, person_id=ada.id, role_id=other_admin_role.id, branch_id=None,
+                now=NOW)
+    # An invited administrator does not count.
+    make_person(db, org, "Boss", "Ian", status="invited")
+    with pytest.raises(Conflict, match=LAST_ADMIN):
+        deactivate_person(db, actor=ACTOR, person_id=ada.id, successor_person_id=None, now=NOW)
+    # With a second active administrator it is allowed.
+    bea = make_person(db, org, "Boss", "Bea")
+    change_role(db, actor=ACTOR, person_id=ada.id, role_id=operator.id, branch_id=None, now=NOW)
+    with pytest.raises(Conflict, match=LAST_ADMIN):
+        deactivate_person(db, actor=ACTOR, person_id=bea.id, successor_person_id=None, now=NOW)

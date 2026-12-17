@@ -142,6 +142,10 @@ def complete_step(
     done_on = done_on or today
     if done_on > today:
         raise ValidationFailed({"done_on": "The completion date cannot be in the future"})
+    if inst.opened_at is not None and done_on < local_date(cal, inst.opened_at):
+        raise ValidationFailed(
+            {"done_on": "The completion date cannot be before the step started"}
+        )
 
     fields = list(s.scalars(
         select(FieldDefinition)

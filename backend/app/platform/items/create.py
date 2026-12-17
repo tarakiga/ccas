@@ -172,5 +172,13 @@ def create_item(
     record(
         s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
         entity_label=item.reference, action="Created", workspace_id=workspace.id,
+        changes=[(f.label, None, cleaned[f.key]) for f in fields if f.key in cleaned],
     )
+    if item.status == "done":
+        # Every step was automatic: the item finished the moment it was created.
+        record(
+            s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
+            entity_label=item.reference, action="Completed", workspace_id=workspace.id,
+            changes=[("Status", "open", "done")],
+        )
     return item

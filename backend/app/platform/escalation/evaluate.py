@@ -137,6 +137,9 @@ def run_escalation(
             Item.status == "open",
         )
         .order_by(Item.reference, Step.position)
+        # A step whose item is locked (being completed or changed right now) is left
+        # for the next tick, so nobody is alerted about work that was just done.
+        .with_for_update(of=(StepInstance, Item), skip_locked=True)
     ).all()
 
     for inst, step, item, workspace in rows:

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.platform.audit.service import SYSTEM_LABEL, Actor, record
 from app.platform.calendar import calendar_for, local_date
-from app.platform.errors import NotFound, ValidationFailed
+from app.platform.errors import Conflict, NotFound, ValidationFailed
 from app.platform.items.complete import can_own_step, owner_source_for
 from app.platform.items.create import AREA as ITEM_AREA
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
@@ -100,6 +100,29 @@ def _move_open_steps(
                       new.full_name if new else None)],
             reason=reason, workspace_id=workspace.id,
         )
+
+
+LAST_ADMIN_MESSAGE = "An organisation needs at least one active administrator"
+
+
+def _is_active_admin(s: Session, person: Person) -> bool:
+    role = s.get(Role, person.role_id)
+    return person.status == "active" and role is not None and role.level == "admin"
+
+
+def _keep_an_admin(s: Session, person: Person) -> None:
+    """Refuse when ``person`` is the organisation's last active admin-level person.
+
+    The active admins are locked so two admins cannot remove each other at once.
+    """
+    others = s.scalars(
+        select(Person.id)
+        .join(Role, Role.id == Person.role_id)
+        .where(Person.status == "active", Role.level == "admin", Person.id != person.id)
+        .with_for_update(of=Person)
+    ).all()
+    if not others:
+        raise Conflict(LAST_ADMIN_MESSAGE)
 
 
 def sweep_inactive_owners(
@@ -191,6 +214,8 @@ def deactivate_person(
             raise ValidationFailed(
                 {"successor_person_id": "Choose a different active person as successor"}
             )
+    if _is_active_admin(s, person):
+        _keep_an_admin(s, person)
     before = person.status
     person.status = "deactivated"
     person.successor_person_id = successor.id if successor else None
@@ -276,6 +301,8 @@ def change_role(
     if errors:
         raise ValidationFailed(errors)
     old_role = s.get(Role, person.role_id)
+    if role.level != "admin" and _is_active_admin(s, person):
+        _keep_an_admin(s, person)
     old_branch = s.get(Branch, person.branch_id) if person.branch_id else None
     person.role_id = role.id
     person.branch_id = branch.id if branch else None

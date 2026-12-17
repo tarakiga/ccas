@@ -378,9 +378,10 @@ def set_waiting(
         if before is not None and spent:
             inst.target_date = add_days(cal, before, spent, mode)
         inst.waiting_since = None
-        inst.escalation_level = _level(
+        # Outside the tick a level may only go down; the tick raises it and alerts.
+        inst.escalation_level = min(inst.escalation_level, _level(
             s, ctx.item, ctx.workspace, ctx.step, inst.target_date, today
-        )
+        ))
         changes.append(("Target date", before, inst.target_date))
     inst.lock_version += 1
     s.flush()
@@ -461,8 +462,12 @@ def change_key_date(
                 opened_on=local_date(cal, inst.opened_at or now), item=item,
                 previous_done_on=max(done_days) if done_days else None,
             )
-            # A new target means a new level (usually back to 0).
-            inst.escalation_level = _level(s, item, workspace, step, inst.target_date, today)
+            # A new target means a new level (usually back to 0). Outside the tick a
+            # level may only go down; the tick raises it and creates the alerts.
+            inst.escalation_level = min(
+                inst.escalation_level,
+                _level(s, item, workspace, step, inst.target_date, today),
+            )
             inst.lock_version += 1
         s.flush()
 
