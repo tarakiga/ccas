@@ -24,6 +24,8 @@ from app.platform.workflow.models import Step
 from app.platform.workspaces.models import Workspace
 
 EMAILED_LEVELS = (3, 4)
+# Episode marker for an open instance that somehow has no opened_at.
+_NO_EPISODE = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 @dataclass
@@ -64,11 +66,15 @@ def _active_person(s: Session, person_id: uuid.UUID | None) -> uuid.UUID | None:
     return person_id if person is not None and person.status == "active" else None
 
 
-def _admin_ids(s: Session) -> list[uuid.UUID]:
+def _admin_ids(s: Session, organisation_id: uuid.UUID) -> list[uuid.UUID]:
     return list(s.scalars(
         select(Person.id)
         .join(Role, Role.id == Person.role_id)
-        .where(Role.level == "admin", Person.status == "active")
+        .where(
+            Person.organisation_id == organisation_id,
+            Role.level == "admin",
+            Person.status == "active",
+        )
         .order_by(Person.full_name)
     ))
 
@@ -78,9 +84,9 @@ def _recipients(
     already: set[uuid.UUID],
 ) -> tuple[int, list[uuid.UUID]]:
     """The final level (after skipping) and who to tell at it."""
-    owner = inst.owner_person_id
+    owner = _active_person(s, inst.owner_person_id)
     if owner is None:
-        level = 4  # nobody owns it: management must know
+        level = 4  # nobody (active) owns it: management must know
     dept = s.get(Department, step.department_id) if step.department_id else None
     head = _active_person(s, dept.head_person_id if dept else None)
     if level == 3 and (head is None or head == owner or head in already):
@@ -138,13 +144,16 @@ def run_escalation(
         )
         if level <= inst.escalation_level:
             continue
+        episode = inst.opened_at or _NO_EPISODE
         existing = {
             (a.level, a.recipient_person_id)
-            for a in s.scalars(select(Alert).where(Alert.instance_id == inst.id))
+            for a in s.scalars(
+                select(Alert).where(Alert.instance_id == inst.id, Alert.opened_at == episode)
+            )
         }
         already = {person_id for _, person_id in existing}
         if admins is None:
-            admins = _admin_ids(s)
+            admins = _admin_ids(s, organisation_id)
         level, recipients = _recipients(s, inst, step, level, admins, already)
         if level <= inst.escalation_level:
             continue
@@ -154,7 +163,8 @@ def run_escalation(
             if (level, person_id) in existing:
                 continue
             alert = Alert(
-                organisation_id=organisation_id, instance_id=inst.id, item_id=item.id,
+                organisation_id=organisation_id, instance_id=inst.id, opened_at=episode,
+                item_id=item.id,
                 level=level, recipient_person_id=person_id, created_at=now,
             )
             s.add(alert)

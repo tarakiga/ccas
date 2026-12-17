@@ -13,7 +13,9 @@ from app.platform.escalation.evaluate import evaluate
 from app.platform.escalation.ladder import LEVEL_NAMES, Ladder, ladder_for, level_for
 from app.platform.escalation.models import Alert
 from app.platform.escalation.notify import FakeNotifier
+from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
+from app.platform.items.manage import reopen_step
 from app.platform.items.models import StepInstance
 from app.platform.org.models import Department
 from app.platform.templates import registry
@@ -237,6 +239,80 @@ def test_unowned_goes_straight_to_management(db, org, item, people):
     assert _alerts(db, long_) == {(4, people.head.id), (4, people.boss.id)}
 
 
+def test_head_already_alerted_jumps_to_management(db, org, item, people):
+    # Hana owned the step while it was Due, so she already knows about it.
+    long_ = _inst(db, item, "long")
+    long_.owner_person_id = people.head.id
+    db.flush()
+    _run(db, org, TUE)
+    long_ = _inst(db, item, "long")
+    assert _alerts(db, long_) == {(1, people.head.id)}
+    long_.owner_person_id = people.omar.id
+    db.flush()
+    _run(db, org, THU)  # 2 working days overdue: With department head, nobody new
+    long_ = _inst(db, item, "long")
+    assert long_.escalation_level == 4
+    assert _alerts(db, long_) == {
+        (1, people.head.id), (4, people.omar.id), (4, people.head.id), (4, people.boss.id),
+    }
+
+
+def test_inactive_owner_goes_straight_to_management(db, org, item, people):
+    people.omar.status = "deactivated"
+    db.flush()
+    fake = FakeNotifier()
+    evaluate(db, organisation_id=org.id, now=at(TUE), notifier=fake)
+    db.expire_all()
+    long_ = _inst(db, item, "long")
+    assert long_.escalation_level == 4
+    assert _alerts(db, long_) == {(4, people.head.id), (4, people.boss.id)}
+    assert people.omar.id not in {p.id for p, _, _ in fake.sent}
+
+
+def test_automatic_steps_are_skipped(db, org, item, people):
+    long_ = _inst(db, item, "long")
+    db.get(Step, long_.step_id).automatic = True
+    short = _inst(db, item, "short")
+    short.owner_source = "automatic"
+    db.flush()
+    assert _run(db, org, NEXT_TUE) == []
+    assert _inst(db, item, "long").escalation_level == 0
+    assert _inst(db, item, "short").escalation_level == 0
+
+
+def test_reopened_step_escalates_afresh(db, org, item, people):
+    _run(db, org, WED)
+    short = _inst(db, item, "short")
+    assert _alerts(db, short) == {(3, people.omar.id), (3, people.head.id)}
+    complete_step(
+        db, actor_person=people.omar, instance_id=short.id, lock_version=short.lock_version,
+        values={}, now=at(WED, 9),
+    )
+    reopen_step(
+        db, actor_person=people.head, instance_id=short.id, reason="redo", now=at(WED, 10),
+    )
+    short = _inst(db, item, "short")
+    assert short.escalation_level == 0
+    short.target_date = WED
+    db.flush()
+
+    _run(db, org, WED)  # new episode: Due again, the owner is told afresh
+    short = _inst(db, item, "short")
+    assert short.escalation_level == 1
+    new = [a for a in db.scalars(select(Alert).where(Alert.instance_id == short.id))
+           if a.opened_at == short.opened_at]
+    assert {(a.level, a.recipient_person_id) for a in new} == {(1, people.omar.id)}
+
+    _run(db, org, THU)  # 1 day over a 2-day target: the head is told again, no jump to 4
+    short = _inst(db, item, "short")
+    assert short.escalation_level == 3
+    new = [a for a in db.scalars(select(Alert).where(Alert.instance_id == short.id))
+           if a.opened_at == short.opened_at]
+    assert {(a.level, a.recipient_person_id) for a in new} == {
+        (1, people.omar.id), (3, people.omar.id), (3, people.head.id),
+    }
+
+
 def test_level_never_lowers(db, org, item, people):
     _run(db, org, NEXT_TUE)
     _run(db, org, TUE)
@@ -271,8 +347,8 @@ def test_alert_unique_per_instance_level_recipient(db, org, item, people):
     _run(db, org, TUE)
     long_ = _inst(db, item, "long")
     db.add(Alert(
-        organisation_id=org.id, instance_id=long_.id, item_id=item.id, level=1,
-        recipient_person_id=people.omar.id,
+        organisation_id=org.id, instance_id=long_.id, opened_at=long_.opened_at,
+        item_id=item.id, level=1, recipient_person_id=people.omar.id,
     ))
     with pytest.raises(IntegrityError):
         db.flush()

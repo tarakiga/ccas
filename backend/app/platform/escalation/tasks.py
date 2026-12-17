@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.celery_app import celery_app
 from app.platform.db import owner_session_factory, runtime_session_factory
 from app.platform.escalation.digest import compose_digest, digest_for
-from app.platform.escalation.evaluate import run_escalation, send_messages
+from app.platform.escalation.evaluate import Message, run_escalation
 from app.platform.escalation.notify import EmailNotifier, Notifier
 from app.platform.org.models import Person
 from app.platform.tenancy.models import Organisation
@@ -23,6 +23,21 @@ from app.platform.tenancy.rls import set_tenant
 logger = logging.getLogger(__name__)
 
 DIGEST_HOUR = 7
+
+
+def _safe_send(notifier: Notifier, person: Person, subject: str, body: str) -> bool:
+    """Send one message; a failure is logged and does not stop the others."""
+    try:
+        notifier.send(person, subject, body)
+        return True
+    except Exception:
+        logger.exception("could not send a message to person %s", person.id)
+        return False
+
+
+def _send_all(messages: list[Message], notifier: Notifier) -> None:
+    for m in messages:
+        _safe_send(notifier, m.person, m.subject, m.body)
 
 
 def _active_organisations() -> list[tuple[uuid.UUID, str]]:
@@ -45,7 +60,7 @@ def tick(now: datetime | None = None, notifier: Notifier | None = None) -> int:
                 run = run_escalation(s, organisation_id=org_id, now=now)
                 s.commit()
             total += len(run.alerts)
-            send_messages(run.messages, notifier)
+            _send_all(run.messages, notifier)
         except Exception:
             logger.exception("escalation failed for organisation %s", org_id)
     return total
@@ -68,8 +83,8 @@ def send_digests(now: datetime | None = None, notifier: Notifier | None = None) 
                     if digest.empty:
                         continue
                     subject, body = compose_digest(digest)
-                    notifier.send(person, subject, body)
-                    sent += 1
+                    if _safe_send(notifier, person, subject, body):
+                        sent += 1
                 s.rollback()
         except Exception:
             logger.exception("digest failed for organisation %s", org_id)
