@@ -162,3 +162,68 @@ def test_automatic_step_completes_and_next_step_opens(db, org, branch, parallel_
     assert inst["after_auto"].status == "open"
     assert inst["after_auto"].owner_source == "unowned"
     assert db.get(Item, item.id).status == "open"
+
+
+def _inline_ws(db, branch, monkeypatch, code, clock, *, deadline=None, key_date=False):
+    deadline_yaml = (
+        f"deadline:\n  days_after_key_date: {deadline}\n  cost_per_day: 10\n" if deadline else ""
+    )
+    field_yaml = (
+        "fields:\n  - {key: due, label: Due, type: date, required: true, on_create: true, "
+        "key_date: true}\n" if key_date else ""
+    )
+    key_field_yaml = "  key_date_field: due\n" if key_date else ""
+    text = f"""
+code: {code}
+version: 1
+name: Inline
+item_label: Jobs
+item_one: Job
+reference_prefix: INL
+category: internal
+departments:
+  - key: ops
+    name: Ops
+    roles:
+      - {{name: Operator, level: 2}}
+{field_yaml}stages:
+  - {{key: s1, name: Stage}}
+steps:
+  - {{key: only, stage: s1, name: Only, department: ops, owner_role: Operator, target_days: 3, after: []}}
+on_time:
+  mode: working
+  clock: {clock}
+{key_field_yaml}  goal_percent: 90
+  max_key_date_changes: 2
+{deadline_yaml}"""
+    tpl = registry.load_text(text)
+    monkeypatch.setattr(registry, "_cache", {**registry._all(), (code, 1): tpl})
+    return make_workspace(db, [branch], template_code=code, name="Inline")
+
+
+def test_item_created_clock_counts_from_creation_date(db, org, branch, monkeypatch):
+    ws = _inline_ws(db, branch, monkeypatch, "inl_created", "item_created")
+    # Tuesday 2027-01-05 local; 3 working days (Sun-Thu) -> Sunday 2027-01-10.
+    item = _create(db, ws, branch, datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc), values={})
+    assert _instances(db, item)["only"].target_date == date(2027, 1, 10)
+
+
+def test_key_date_clock_counts_from_key_date(db, org, branch, monkeypatch):
+    ws = _inline_ws(db, branch, monkeypatch, "inl_key", "key_date", key_date=True)
+    # Key date Sunday 2027-02-07; 3 working days later is Wednesday 2027-02-10.
+    item = _create(
+        db, ws, branch, datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc),
+        values={"due": "2027-02-07"},
+    )
+    assert _instances(db, item)["only"].target_date == date(2027, 2, 10)
+
+
+def test_deadline_is_key_date_plus_configured_days(db, org, branch, monkeypatch):
+    ws = _inline_ws(
+        db, branch, monkeypatch, "inl_deadline", "previous_step", deadline=14, key_date=True
+    )
+    item = _create(
+        db, ws, branch, datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc),
+        values={"due": "2027-02-07"},
+    )
+    assert item.deadline == date(2027, 2, 21)

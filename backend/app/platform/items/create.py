@@ -115,6 +115,7 @@ def create_item(
     now: datetime | None = None,
 ) -> Item:
     now = now or datetime.now(timezone.utc)
+    branch_id = uuid.UUID(str(branch_id))
     # Lock the workspace row so concurrent creations get distinct numbers.
     workspace = s.scalars(
         select(Workspace)
