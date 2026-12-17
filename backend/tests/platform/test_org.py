@@ -6,11 +6,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.platform.audit.service import Actor
 from app.platform.errors import Forbidden, InUseError, ValidationFailed
 from app.platform.org import service
 from app.platform.org.models import Branch, Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.models import Organisation
 from app.platform.tenancy.rls import set_tenant
+
+
+ACTOR = Actor(person_id=None, label="Test Person")
 
 
 def _org(db, label: str) -> Organisation:
@@ -61,7 +65,7 @@ def test_role_held_by_person_cannot_be_removed(db, org):
     role = _role(db, org, dept)
     _person(db, org, role, name="Alice Example")
     with pytest.raises(InUseError) as exc:
-        service.remove_role(db, role.id)
+        service.remove_role(db, role.id, actor=ACTOR)
     assert "Alice Example" in exc.value.uses
     assert db.get(Role, role.id) is not None
 
@@ -69,7 +73,7 @@ def test_role_held_by_person_cannot_be_removed(db, org):
 def test_unused_role_is_removed(db, org):
     dept = _dept(db, org)
     role = _role(db, org, dept)
-    service.remove_role(db, role.id)
+    service.remove_role(db, role.id, actor=ACTOR)
     assert db.get(Role, role.id) is None
 
 
@@ -77,7 +81,7 @@ def test_archived_branch_is_kept_and_marked(db, org):
     branch = Branch(organisation_id=org.id, name="HQ", city="X", kind="office")
     db.add(branch)
     db.flush()
-    service.archive_branch(db, branch.id)
+    service.archive_branch(db, branch.id, actor=ACTOR)
     row = db.scalars(select(Branch).where(Branch.id == branch.id)).one()
     assert row.archived_at is not None
 
@@ -88,8 +92,8 @@ def test_system_option_list_cannot_be_renamed(db, org):
     db.add_all([ol, custom])
     db.flush()
     with pytest.raises(Forbidden):
-        service.rename_option_list(db, ol.id, "Other")
-    service.rename_option_list(db, custom.id, "Renamed")
+        service.rename_option_list(db, ol.id, "Other", actor=ACTOR)
+    service.rename_option_list(db, custom.id, "Renamed", actor=ACTOR)
     assert db.get(OptionList, custom.id).name == "Renamed"
 
 
@@ -100,7 +104,7 @@ def test_option_value_is_archived_not_deleted(db, org):
     v = OptionValue(organisation_id=org.id, list_id=ol.id, label="a", position=1)
     db.add(v)
     db.flush()
-    service.archive_option_value(db, v.id)
+    service.archive_option_value(db, v.id, actor=ACTOR)
     assert db.get(OptionValue, v.id).archived_at is not None
 
 
@@ -108,8 +112,8 @@ def test_department_head_must_belong_to_department(db, org):
     d1, d2 = _dept(db, org, "D1"), _dept(db, org, "D2")
     person = _person(db, org, _role(db, org, d1))
     with pytest.raises(ValidationFailed):
-        service.set_department_head(db, d2.id, person.id)
-    service.set_department_head(db, d1.id, person.id)
+        service.set_department_head(db, d2.id, person.id, actor=ACTOR)
+    service.set_department_head(db, d1.id, person.id, actor=ACTOR)
     assert db.get(Department, d1.id).head_person_id == person.id
 
 
@@ -117,14 +121,14 @@ def test_department_with_people_cannot_be_removed(db, org):
     dept = _dept(db, org)
     _person(db, org, _role(db, org, dept), name="Bob Example")
     with pytest.raises(InUseError) as exc:
-        service.remove_department(db, dept.id)
+        service.remove_department(db, dept.id, actor=ACTOR)
     assert "Bob Example" in exc.value.uses
 
 
 def test_unused_department_is_removed_with_its_roles(db, org):
     dept = _dept(db, org)
     role = _role(db, org, dept)
-    service.remove_department(db, dept.id)
+    service.remove_department(db, dept.id, actor=ACTOR)
     assert db.get(Department, dept.id) is None
     assert db.get(Role, role.id) is None
 
