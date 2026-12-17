@@ -1,5 +1,6 @@
 """Organisation settings, as the organisation's own admins see and change them."""
 
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.orm import Session
@@ -28,6 +29,39 @@ def current_organisation(s: Session) -> Organisation:
     return org
 
 
+def logo_url_problem(value) -> str | None:
+    """Why ``value`` cannot be a logo address (``None`` when it can, or is empty)."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return "Enter an https:// address"
+    try:
+        parts = urlsplit(value.strip())
+    except ValueError:
+        return "Enter an https:// address"
+    if parts.scheme != "https" or not parts.hostname or any(c.isspace() for c in value.strip()):
+        return "Enter an https:// address"
+    if len(value) > 2000:
+        return "Keep the address under 2000 characters"
+    return None
+
+
+def time_zone_problem(value) -> str | None:
+    try:
+        ZoneInfo(str(value))
+    except (ZoneInfoNotFoundError, ValueError):
+        return "Unknown time zone"
+    return None
+
+
+def working_week_problem(days) -> str | None:
+    days = days or []
+    if (not days or any(not isinstance(d, int) or d not in range(1, 8) for d in days)
+            or len(set(days)) != len(days)):
+        return "Choose working days from 1 (Monday) to 7 (Sunday)"
+    return None
+
+
 def _check(changes: dict) -> dict:
     errors: dict[str, str] = {}
     cleaned = dict(changes)
@@ -42,17 +76,25 @@ def _check(changes: dict) -> dict:
         cleaned["tagline"] = (cleaned["tagline"] or "").strip() or None
         if cleaned["tagline"] and len(cleaned["tagline"]) > 300:
             errors["tagline"] = "Keep the tagline under 300 characters"
+    if "logo_url" in cleaned:
+        if isinstance(cleaned["logo_url"], str):
+            cleaned["logo_url"] = cleaned["logo_url"].strip() or None
+        problem = logo_url_problem(cleaned["logo_url"])
+        if problem:
+            errors["logo_url"] = problem
+    for attr in ("colours", "settings"):
+        if attr in cleaned and not isinstance(cleaned[attr], dict):
+            errors[attr] = "Provide a set of values; send {} to clear them"
     if "time_zone" in cleaned:
-        try:
-            ZoneInfo(str(cleaned["time_zone"]))
-        except (ZoneInfoNotFoundError, ValueError):
-            errors["time_zone"] = "Unknown time zone"
+        problem = time_zone_problem(cleaned["time_zone"])
+        if problem:
+            errors["time_zone"] = problem
     if "working_week" in cleaned:
-        days = cleaned["working_week"] or []
-        if not days or any(d not in range(1, 8) for d in days) or len(set(days)) != len(days):
-            errors["working_week"] = "Choose working days from 1 (Monday) to 7 (Sunday)"
+        problem = working_week_problem(cleaned["working_week"])
+        if problem:
+            errors["working_week"] = problem
         else:
-            cleaned["working_week"] = sorted(days)
+            cleaned["working_week"] = sorted(cleaned["working_week"])
     if errors:
         raise ValidationFailed(errors)
     return cleaned

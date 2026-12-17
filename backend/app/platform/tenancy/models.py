@@ -49,6 +49,8 @@ class Organisation(PlatformBase):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", server_default="active"
     )
+    # The identity provider's organisation (e.g. Auth0 ``org_...``); set by platform staff.
+    identity_org_id: Mapped[str | None] = mapped_column(String(100))
 
 
 class TenancyProbe(TenantMixin, PlatformBase):

@@ -398,3 +398,108 @@ def test_organisation_from_host():
     assert organisation_from_host("acme.other.test", "example.test") is None
     assert organisation_from_host("a.b.example.test", "example.test") is None
     assert organisation_from_host("", "example.test") is None
+
+
+# --- Task 15 carry-overs ------------------------------------------------------------------------
+
+
+def _branch_names(app_engine, org_id) -> list[str]:
+    from app.platform.org.models import Branch
+
+    with Session(app_engine) as s:
+        set_tenant(s, org_id)
+        return sorted(s.scalars(text("SELECT name FROM branch")).all())
+
+
+def test_successful_request_persists_and_failed_one_does_not(client, seed, app_engine,
+                                                             monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.platform.errors import ValidationFailed
+    from app.platform.org import service as org_service
+
+    org = seed(workspace=False)
+    admin = token_for(client, org.admin)
+    r = call(client, "POST", "/branches", sub=org.sub, token=admin,
+             json={"name": "Kept", "kind": "office"})
+    assert r.status_code == 201, r.text
+    assert _branch_names(app_engine, org.org.id) == ["Kept", "Main"]
+
+    original = org_service.create_branch
+
+    def writes_then_fails(error):
+        def create_branch(s, **kw):
+            original(s, **kw)  # flushed into the request's transaction...
+            raise error  # ...and then the request fails
+
+        return create_branch
+
+    for error, expected in ((ValidationFailed({"name": "nope"}), 422),
+                            (IntegrityError("INSERT", {}, Exception("dup")), 409)):
+        monkeypatch.setattr(org_service, "create_branch", writes_then_fails(error))
+        r = call(client, "POST", "/branches", sub=org.sub, token=admin,
+                 json={"name": "Dropped", "kind": "office"})
+        assert r.status_code == expected, r.text
+        assert _branch_names(app_engine, org.org.id) == ["Kept", "Main"]
+
+
+def test_integrity_error_is_409_on_api_v2(client, seed, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.platform.org import service as org_service
+
+    org = seed(workspace=False)
+
+    def boom(s, **kw):
+        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+    monkeypatch.setattr(org_service, "create_branch", boom)
+    r = call(client, "POST", "/branches", sub=org.sub, token=token_for(client, org.admin),
+             json={"name": "North", "kind": "office"})
+    assert r.status_code == 409
+    assert r.json() == {"detail": "That conflicts with existing data"}
+
+
+def test_null_colours_and_settings_are_refused(client, seed):
+    org = seed(workspace=False)
+    admin = token_for(client, org.admin)
+    for field in ("colours", "settings"):
+        r = call(client, "PUT", "/organisation", sub=org.sub, token=admin, json={field: None})
+        assert r.status_code == 422, r.text
+        assert field in r.json()["errors"]
+
+
+def test_logo_url_must_be_https(client, seed):
+    org = seed(workspace=False)
+    admin = token_for(client, org.admin)
+    for bad in ("http://cdn.test/logo.png", "javascript:alert(1)", "https://", "logo.png"):
+        r = call(client, "PUT", "/organisation", sub=org.sub, token=admin, json={"logo_url": bad})
+        assert r.status_code == 422, bad
+        assert "logo_url" in r.json()["errors"]
+    r = call(client, "PUT", "/organisation", sub=org.sub, token=admin,
+             json={"logo_url": "https://cdn.test/logo.png"})
+    assert r.status_code == 200, r.text
+    r = call(client, "PUT", "/organisation", sub=org.sub, token=admin, json={"logo_url": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["logo_url"] is None
+
+
+def test_email_claim_names_are_configurable(client, seed, app_engine, monkeypatch):
+    org = seed(workspace=False)
+    with Session(app_engine) as s:
+        set_tenant(s, org.org.id)
+        invited = _add_person(s, org.org, s.get(Role, org.roles["Clerk"].id), "Nia New",
+                              status="invited", sub=False)
+        email = invited.email
+        s.commit()
+    monkeypatch.setattr(settings, "AUTH_EMAIL_CLAIM", "https://claims.test/email")
+    monkeypatch.setattr(settings, "AUTH_EMAIL_VERIFIED_CLAIM", "https://claims.test/verified")
+    # The default claim names are ignored once others are configured...
+    client.tokens["default"] = {"sub": "auth0|nia", "email": email, "email_verified": True}
+    assert call(client, "GET", "/me", sub=org.sub, token="default").status_code == 403
+    # ...and the configured ones are used.
+    client.tokens["custom"] = {"sub": "auth0|nia", "https://claims.test/email": email,
+                               "https://claims.test/verified": True}
+    r = call(client, "GET", "/me", sub=org.sub, token="custom")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "active"

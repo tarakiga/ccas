@@ -153,3 +153,8 @@ def available() -> list[TemplateDef]:
         if code not in latest or version > latest[code].version:
             latest[code] = t
     return sorted((t for t in latest.values() if t.category != "internal"), key=lambda t: t.code)
+
+
+def versions(code: str) -> list[int]:
+    """Every version of ``code``, oldest first (empty when unknown)."""
+    return sorted(v for (c, v) in _all() if c == code)

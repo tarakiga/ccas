@@ -429,3 +429,50 @@ class AuditPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# --- platform staff ---------------------------------------------------------------------------
+
+
+class StaffOrganisationIn(_In):
+    name: str
+    subdomain: str
+    time_zone: str
+    working_week: list[int]
+    admin_email: str
+    admin_name: str
+    logo_url: str | None = None
+    colours: dict | None = None
+
+
+class StaffOrganisationOut(_Out):
+    id: uuid.UUID
+    name: str
+    display_name: str
+    subdomain: str
+    logo_url: str | None
+    colours: dict
+    time_zone: str
+    working_week: list[int]
+    status: str
+    identity_org_id: str | None
+    created_at: datetime
+
+
+class StaffOrganisationSummary(_Out):
+    id: uuid.UUID
+    name: str
+    subdomain: str
+    status: str
+    people_count: int
+    workspaces_count: int
+    created_at: datetime
+
+
+class StaffTemplateOut(BaseModel):
+    code: str
+    name: str
+    category: str
+    blurb: str
+    version: int
+    versions: list[int]

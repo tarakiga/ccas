@@ -9,10 +9,12 @@ A request is resolved in this order:
    ``DEBUG`` is on), looked up on a short read-only owner session. Unknown,
    suspended or archived: 404.
 3. ``tenant_session``: one runtime-role session per request, scoped to that
-   organisation with ``set_tenant``. ``PlatformRoute`` commits it when the
-   request succeeds; otherwise it is rolled back when closed.
+   organisation with ``set_tenant``. Under ``PlatformRoute`` the route owns the
+   session's lifecycle: it commits when the response is a success and always
+   closes it (rolling back anything uncommitted). See ``request_session``.
 4. ``current_person``: the active person with the token's ``sub``; an invited
-   person is linked by verified email on first sign-in. Anyone else: 403.
+   person is linked by verified email (claim names from ``AUTH_EMAIL_CLAIM``
+   and ``AUTH_EMAIL_VERIFIED_CLAIM``) on first sign-in. Anyone else: 403.
 
 Tests replace ``token_claims``, ``runtime_sessions`` and ``owner_sessions``
 through ``app.dependency_overrides``.
@@ -38,7 +40,9 @@ from app.platform.tenancy.rls import set_tenant
 logger = logging.getLogger(__name__)
 
 STAFF_SUBDOMAIN = "staff"
-SESSION_STATE = "platform_session"
+# Set by PlatformRoute to a list: sessions opened for the request are added to it
+# and the route commits and closes them (see ``request_session``).
+SESSION_STATE = "platform_sessions"
 ORGANISATION_NOT_FOUND = "Organisation not found"
 
 _bearer = HTTPBearer(auto_error=False)
@@ -50,10 +54,7 @@ def organisation_from_host(host: str, platform_domain: str) -> str | None:
     ``None`` for the bare platform domain, the ``staff.`` host, nested
     subdomains and hosts outside the platform domain. Ports and case are ignored.
     """
-    host = (host or "").strip().lower()
-    if host.startswith("["):  # IPv6 literal: never an organisation
-        return None
-    host = host.split(":", 1)[0].rstrip(".")
+    host = normalised_host(host)  # IPv6 literals become "": never an organisation
     domain = (platform_domain or "").strip().lower().rstrip(".")
     if not host or not domain or not host.endswith("." + domain):
         return None
@@ -64,6 +65,31 @@ def organisation_from_host(host: str, platform_domain: str) -> str | None:
 
 
 # --- overridable infrastructure -------------------------------------------------------------
+
+
+def normalised_host(host: str) -> str:
+    """``host`` without port, trailing dot or case; ``""`` for IPv6 literals."""
+    host = (host or "").strip().lower()
+    if host.startswith("["):
+        return ""
+    return host.split(":", 1)[0].rstrip(".")
+
+
+def is_staff_host(host: str, platform_domain: str) -> bool:
+    domain = (platform_domain or "").strip().lower().rstrip(".")
+    return bool(domain) and normalised_host(host) == f"{STAFF_SUBDOMAIN}.{domain}"
+
+
+def verified_email(claims: dict) -> str | None:
+    """The token's email when the provider says it is verified, else ``None``."""
+    from app.config import settings
+
+    email = claims.get(settings.AUTH_EMAIL_CLAIM)
+    if not isinstance(email, str) or not email.strip():
+        return None
+    if claims.get(settings.AUTH_EMAIL_VERIFIED_CLAIM) is not True:
+        return None
+    return email.strip()
 
 
 def runtime_sessions() -> sessionmaker:
@@ -133,19 +159,38 @@ def organisation_id(
     return row.id
 
 
+def request_session(request: Request, factory: sessionmaker, prepare=None) -> Iterator[Session]:
+    """Open a session for this request (body of a yield dependency).
+
+    Under ``PlatformRoute`` the route owns the session: it commits after the
+    handler returned a success response and closes it in a ``finally``. This
+    dependency then never closes it, so the outcome does not depend on when a
+    FastAPI version runs yield-dependency teardown (after the response was sent
+    in 0.104, before it in later versions). Outside ``PlatformRoute`` nothing
+    commits and the session is closed (rolled back) at teardown.
+    """
+    owned = getattr(request.state, SESSION_STATE, None)
+    s = factory()
+    if owned is not None:
+        owned.append(s)
+        if prepare is not None:
+            prepare(s)
+        yield s
+        return
+    try:
+        if prepare is not None:
+            prepare(s)
+        yield s
+    finally:
+        s.close()
+
+
 def tenant_session(
     request: Request,
     org_id: uuid.UUID = Depends(organisation_id),
     runtime: sessionmaker = Depends(runtime_sessions),
 ) -> Iterator[Session]:
-    s = runtime()
-    try:
-        set_tenant(s, org_id)
-        setattr(request.state, SESSION_STATE, s)
-        yield s
-    finally:
-        setattr(request.state, SESSION_STATE, None)
-        s.close()  # rolls back anything PlatformRoute did not commit
+    yield from request_session(request, runtime, lambda s: set_tenant(s, org_id))
 
 
 # --- the person ------------------------------------------------------------------------------
@@ -154,9 +199,9 @@ def tenant_session(
 def current_person(
     claims: dict = Depends(token_claims), s: Session = Depends(tenant_session)
 ) -> Person:
+    email = verified_email(claims)
     person = person_for_sign_in(
-        s, auth0_sub=claims["sub"], email=claims.get("email"),
-        email_verified=claims.get("email_verified") is True,
+        s, auth0_sub=claims["sub"], email=email, email_verified=email is not None
     )
     if person is None:
         raise Forbidden("You do not have access to this organisation")
