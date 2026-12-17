@@ -10,3 +10,4 @@ from app.platform.org import models as org_models  # noqa: F401
 from app.platform.audit import models as audit_models  # noqa: F401
 from app.platform.workspaces import models as workspaces_models  # noqa: F401
 from app.platform.workflow import models as workflow_models  # noqa: F401
+from app.platform.items import models as items_models  # noqa: F401
