@@ -100,6 +100,13 @@ For Celery (escalation tick and digest) run a worker and beat with `run_celery.p
   does not own any table. It gets `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE, SELECT` on
   sequences through `ALTER DEFAULT PRIVILEGES FOR ROLE <owner>` (see `tests/platform/db/init.sql`).
   If it owned the tables it would bypass the isolation.
+  Create the runtime role (named by `PLATFORM_APP_DB_ROLE`, default `platform_app`) and its default
+  privileges **before** running the migrations: migration `007` revokes `UPDATE`, `DELETE` and
+  `TRUNCATE` on `audit_entry` from it so the audit trail is insert-only. If the role does not exist
+  yet the migration still succeeds but skips that revoke (Postgres logs a notice), and a role
+  created later would be able to change or delete audit entries. In that case run
+  `REVOKE UPDATE, DELETE, TRUNCATE ON audit_entry FROM <runtime role>;` as the owner once the role
+  exists.
 - **Auth0 access tokens.** Add an Auth0 Action (Login / post-login) that puts `email` and
   `email_verified` into the access token as claims. If the claims are namespaced, set
   `AUTH_EMAIL_CLAIM` and `AUTH_EMAIL_VERIFIED_CLAIM` to their names. People are linked on first
@@ -116,6 +123,7 @@ For Celery (escalation tick and digest) run a worker and beat with `run_celery.p
   escalation levels and sends the level 3 and 4 emails; `platform-escalation-digest` (task
   `platform.escalation.digest`, hourly) sends each person their daily digest when their local time
   is 07:00. Both need `PLATFORM_DATABASE_URL` and `PLATFORM_OWNER_DATABASE_URL`, plus working
-  `SMTP_*` settings.
+  `SMTP_*` settings. When either URL is unset the entries stay scheduled but each run logs one
+  warning and does nothing.
 - **Demo seed.** Never run it against a production database; it refuses unless `DEBUG` is on or
   `--force` is given.

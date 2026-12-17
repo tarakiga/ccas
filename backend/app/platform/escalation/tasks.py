@@ -40,6 +40,24 @@ def _send_all(messages: list[Message], notifier: Notifier) -> None:
         _safe_send(notifier, m.person, m.subject, m.body)
 
 
+_DATABASE_SETTINGS = ("PLATFORM_DATABASE_URL", "PLATFORM_OWNER_DATABASE_URL")
+
+
+def _databases_configured(job: str) -> bool:
+    """False (after one warning) when a platform database URL is unset.
+
+    The beat entries stay registered in every deployment; without the platform
+    databases the jobs do nothing instead of failing every few minutes.
+    """
+    from app.config import settings  # lazy: importing settings needs the app's env vars
+
+    missing = [name for name in _DATABASE_SETTINGS if not getattr(settings, name, None)]
+    if missing:
+        logger.warning("platform %s skipped: %s not set", job, " and ".join(missing))
+        return False
+    return True
+
+
 def _active_organisations() -> list[tuple[uuid.UUID, str]]:
     with owner_session_factory()() as s:
         return list(s.execute(
@@ -50,6 +68,8 @@ def _active_organisations() -> list[tuple[uuid.UUID, str]]:
 
 def tick(now: datetime | None = None, notifier: Notifier | None = None) -> int:
     """Escalate every active organisation; returns the number of alerts created."""
+    if not _databases_configured("escalation tick"):
+        return 0
     now = now or datetime.now(timezone.utc)
     notifier = notifier or EmailNotifier()
     total = 0
@@ -68,6 +88,8 @@ def tick(now: datetime | None = None, notifier: Notifier | None = None) -> int:
 
 def send_digests(now: datetime | None = None, notifier: Notifier | None = None) -> int:
     """Send the digest to active people whose organisation-local hour is 07."""
+    if not _databases_configured("digest"):
+        return 0
     now = now or datetime.now(timezone.utc)
     notifier = notifier or EmailNotifier()
     sent = 0

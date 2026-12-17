@@ -425,12 +425,21 @@ def test_tasks_registered_and_scheduled():
     EmailNotifier()
 
 
-def test_jobs_fail_clearly_without_database_urls(monkeypatch):
+@pytest.mark.parametrize("unset", ["PLATFORM_DATABASE_URL", "PLATFORM_OWNER_DATABASE_URL"])
+@pytest.mark.parametrize("job", ["tick", "send_digests"])
+def test_jobs_skip_with_one_warning_without_database_urls(monkeypatch, caplog, unset, job):
+    import logging
+
     from app.config import settings
     from app.platform import db as platform_db
-    from app.platform.escalation.tasks import tick
+    from app.platform.escalation import tasks
 
-    monkeypatch.setattr(settings, "PLATFORM_OWNER_DATABASE_URL", None)
+    monkeypatch.setattr(settings, "PLATFORM_DATABASE_URL", "postgresql://x@localhost/none")
+    monkeypatch.setattr(settings, "PLATFORM_OWNER_DATABASE_URL", "postgresql://x@localhost/none")
+    monkeypatch.setattr(settings, unset, None)
     monkeypatch.setattr(platform_db, "_factories", {})
-    with pytest.raises(RuntimeError, match="PLATFORM_OWNER_DATABASE_URL"):
-        tick(notifier=FakeNotifier())
+    with caplog.at_level(logging.WARNING, logger=tasks.logger.name):
+        assert getattr(tasks, job)(notifier=FakeNotifier()) == 0
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and unset in warnings[0].getMessage()
+    assert platform_db._factories == {}

@@ -27,6 +27,29 @@ def _app_role() -> str:
     return role
 
 
+def revoke_writes_sql(role: str) -> str:
+    """Take UPDATE/DELETE/TRUNCATE on the audit trail away from the runtime role.
+
+    Skipped (with a notice) when the role does not exist yet, so the migration can
+    run before the runtime role is created; see docs/platform-backend.md.
+    """
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", role):
+        raise ValueError(f"invalid database role name: {role!r}")
+    return f"""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN
+                EXECUTE format(
+                    'REVOKE UPDATE, DELETE, TRUNCATE ON audit_entry FROM %I', '{role}'
+                );
+            ELSE
+                RAISE NOTICE 'role % does not exist; audit_entry revoke skipped', '{role}';
+            END IF;
+        END
+        $$;
+    """
+
+
 def upgrade() -> None:
     op.create_table(
         "audit_entry",
@@ -46,7 +69,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_audit_entry_organisation_id", "audit_entry", ["organisation_id"])
     rls.enable(op, "audit_entry")
-    op.execute(f"REVOKE UPDATE, DELETE, TRUNCATE ON audit_entry FROM {_app_role()}")
+    op.execute(revoke_writes_sql(_app_role()))
 
 
 def downgrade() -> None:
