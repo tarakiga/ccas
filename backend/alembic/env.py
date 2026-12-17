@@ -19,7 +19,11 @@ from app.models import *  # Import all models to ensure they're registered
 config = context.config
 
 # Set the SQLAlchemy URL from settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Only fall back to the app settings when the caller (CLI default, tests)
+# has not already set a URL on the Alembic Config.
+_ini_url = config.get_main_option("sqlalchemy.url")
+if not _ini_url or _ini_url.startswith("driver://"):
+    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

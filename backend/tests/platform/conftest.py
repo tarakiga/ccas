@@ -2,7 +2,7 @@
 
 Run with the old SQLite conftest excluded:
 
-    .venv/Scripts/python -m pytest tests/platform --confcutdir=tests/platform
+    .venv/Scripts/python -m pytest tests/platform -v
 """
 
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 OWNER_URL = os.environ.setdefault(
@@ -21,6 +22,7 @@ APP_URL = os.environ.setdefault(
 
 # The legacy app's Settings requires these; set dummies only when absent.
 for _key, _value in {
+    "DATABASE_URL": OWNER_URL,
     "REDIS_URL": "redis://localhost:6379/0",
     "AUTH0_DOMAIN": "test.auth0.com",
     "AUTH0_AUDIENCE": "test-audience",
@@ -36,6 +38,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="session")
 def owner_engine():
+    _assert_test_database()
     engine = create_engine(OWNER_URL)
     _upgrade_head()
     yield engine
@@ -49,22 +52,24 @@ def app_engine(owner_engine):
     engine.dispose()
 
 
+def _assert_test_database() -> None:
+    for url in (OWNER_URL, APP_URL):
+        name = make_url(url).database
+        assert name == "platform_test", (
+            f"refusing to run platform tests against database {name!r}; "
+            "only 'platform_test' is allowed"
+        )
+
+
 def _upgrade_head() -> None:
     from alembic import command
     from alembic.config import Config
 
-    # alembic/env.py reads settings.DATABASE_URL; point it at the owner role.
-    previous = os.environ.get("DATABASE_URL")
-    os.environ["DATABASE_URL"] = OWNER_URL
-    try:
-        cfg = Config(str(BACKEND_DIR / "alembic.ini"))
-        cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
-        command.upgrade(cfg, "head")
-    finally:
-        if previous is None:
-            os.environ.pop("DATABASE_URL", None)
-        else:
-            os.environ["DATABASE_URL"] = previous
+    _assert_test_database()
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", OWNER_URL.replace("%", "%%"))
+    command.upgrade(cfg, "head")
 
 
 def _transactional_session(engine):
