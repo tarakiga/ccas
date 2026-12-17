@@ -97,6 +97,8 @@ class StepInstance(TenantMixin, PlatformBase):
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     target_date: Mapped[date | None] = mapped_column(Date)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The local date the work was done (may be before completed_at when backdated).
+    done_on: Mapped[date | None] = mapped_column(Date)
     completed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("person.id"))
     on_behalf_reason: Mapped[str | None] = mapped_column(Text)
     backdated: Mapped[bool] = mapped_column(

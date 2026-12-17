@@ -33,6 +33,7 @@ def _open_one(
             # Nothing to run: an automatic step without a kit completes at once.
             inst.status = "done"
             inst.completed_at = now
+            inst.done_on = today
             inst.completed_by = None
         return
     owner = resolve_owner(s, step=step, branch_id=item.branch_id, on=today)
