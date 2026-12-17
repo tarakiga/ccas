@@ -1,0 +1,47 @@
+code: starter
+version: 1
+name: Starter
+item_label: Requests
+item_one: Request
+reference_prefix: REQ
+modules: [workflow]
+blurb: A small generic template used for tests and early development.
+category: internal
+
+departments:
+  - key: requests
+    name: Requests
+    roles:
+      - {name: Requester, level: 2}
+      - {name: Requests lead, level: 3}
+  - key: review
+    name: Review
+    roles:
+      - {name: Reviewer, level: 2}
+      - {name: Review lead, level: 3}
+
+option_lists:
+  - name: Priorities
+    values: [Low, Normal, High]
+
+fields:
+  - {key: summary, label: Summary, type: text, required: true, on_create: true}
+  - {key: priority, label: Priority, type: option, option_list: Priorities, on_create: true}
+  - {key: needed_by, label: Needed by, type: date, required: true, on_create: true, key_date: true}
+
+stages:
+  - {key: intake, name: Intake}
+  - {key: review, name: Review}
+
+steps:
+  - {key: submitted, stage: intake, name: Submitted, department: requests, owner_role: Requester, alternate_role: Requests lead, target_days: 1}
+  - {key: checked, stage: review, name: Checked, department: review, owner_role: Reviewer, alternate_role: Review lead, target_days: 2}
+  - {key: approved, stage: review, name: Approved, department: review, owner_role: Review lead, target_days: 2, after: [checked], critical: true}
+  - {key: closed, stage: review, name: Closed, department: requests, owner_role: Requests lead, target_days: 0, automatic: true}
+
+on_time:
+  mode: working
+  clock: previous_step
+  key_date_field: needed_by
+  goal_percent: 90
+  max_key_date_changes: 2
