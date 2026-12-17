@@ -227,3 +227,18 @@ def test_change_role_keeps_steps_when_still_eligible_and_validates(db, org, bran
                 db, actor=ACTOR, person_id=omar.id, role_id=sup.id, branch_id=bad, now=NOW
             )
         assert "branch_id" in exc.value.errors
+
+
+def test_change_role_bad_ids_and_noop_and_source_refresh(db, org, branch, ws):
+    omar = make_person(db, org, "Operator", "Omar", branch=branch)
+    item = _mk_item(db, ws, branch)
+    with pytest.raises(ValidationFailed) as exc:
+        change_role(db, actor=ACTOR, person_id=omar.id, role_id="x", branch_id=None, now=NOW)
+    assert "role_id" in exc.value.errors
+    op = db.scalar(select(Role).where(Role.name == "Operator"))
+    # Branch -> all branches: still eligible, source updated; role unchanged.
+    change_role(db, actor=ACTOR, person_id=omar.id, role_id=op.id, branch_id=None, now=NOW)
+    assert _inst(db, item, "a").owner_source == "role_all_branches"
+    assert len(_audit(db, "Role changed")) == 1
+    change_role(db, actor=ACTOR, person_id=omar.id, role_id=op.id, branch_id=None, now=NOW)
+    assert len(_audit(db, "Role changed")) == 1

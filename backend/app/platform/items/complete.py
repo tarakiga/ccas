@@ -61,6 +61,20 @@ def can_own_step(s: Session, person: Person, step: Step, item: Item) -> bool:
     )
 
 
+def owner_source_for(s: Session, person: Person, step: Step, item: Item) -> str:
+    """The owner_source describing why ``person`` owns ``step`` on ``item``."""
+    at_branch = person.branch_id is not None and person.branch_id == item.branch_id
+    all_branches = person.branch_id is None
+    if person.role_id == step.owner_role_id:
+        if at_branch:
+            return "role_at_branch"
+        if all_branches:
+            return "role_all_branches"
+    if person.role_id == step.alternate_role_id and (at_branch or all_branches):
+        return "alternate"
+    return "department_head"
+
+
 def _on_behalf_reason(
     s: Session, actor: Person, inst: StepInstance, step: Step, item: Item, reason: str | None
 ) -> str | None:

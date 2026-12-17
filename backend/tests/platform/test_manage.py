@@ -170,7 +170,8 @@ def test_reassign_requires_head_or_admin(db, item, people):
 
 
 def test_reassign_target_must_be_active_and_eligible(db, org, item, people):
-    a = _inst(db, item, "a")
+    _done(db, people.omar, item, "a")
+    a = _inst(db, item, "d")
     gone = make_person(db, org, "Operator", "Gone", status="deactivated")
     for bad in (gone.id, people.boss.id):
         with pytest.raises(ValidationFailed) as exc:
@@ -382,3 +383,47 @@ def test_key_date_requires_a_key_date_field_and_a_valid_item(db, item, people):
             db, actor_person=people.boss, item_id=uuid.uuid4(), new_date=TODAY,
             reason="x", now=NOW,
         )
+
+
+def test_reassign_recomputes_owner_source(db, item, people):
+    _done(db, people.omar, item, "a")
+    a = _inst(db, item, "d")
+    reassign_step(
+        db, actor_person=people.boss, instance_id=a.id, to_person_id=people.head.id,
+        reason="head", now=NOW,
+    )
+    db.refresh(a)
+    assert a.owner_source == "department_head"
+    reassign_step(
+        db, actor_person=people.boss, instance_id=a.id, to_person_id=people.olga.id,
+        reason="back to role", now=NOW,
+    )
+    db.refresh(a)
+    assert a.owner_source == "role_at_branch"
+    a.owner_person_id, a.owner_source = None, "unowned"
+    db.flush()
+    reassign_step(
+        db, actor_person=people.boss, instance_id=a.id, to_person_id=people.omar.id,
+        reason="fill", now=NOW,
+    )
+    db.refresh(a)
+    assert a.owner_source == "role_at_branch"
+
+
+def test_reassign_to_alternate_role_holder_is_alternate(db, item, people):
+    a = _inst(db, item, "a")
+    reassign_step(
+        db, actor_person=people.boss, instance_id=a.id, to_person_id=people.head.id,
+        reason="sup", now=NOW,
+    )
+    db.refresh(a)
+    assert a.owner_source == "alternate"
+
+
+def test_reassign_bad_id_is_a_validation_error(db, item, people):
+    with pytest.raises(ValidationFailed) as exc:
+        reassign_step(
+            db, actor_person=people.boss, instance_id=_inst(db, item, "a").id,
+            to_person_id="nope", reason="x", now=NOW,
+        )
+    assert "to_person_id" in exc.value.errors

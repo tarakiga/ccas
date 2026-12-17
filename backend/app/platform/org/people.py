@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.platform.audit.service import Actor, record
 from app.platform.calendar import calendar_for, local_date
 from app.platform.errors import NotFound, ValidationFailed
-from app.platform.items.complete import can_own_step, holds_step_role
+from app.platform.items.complete import can_own_step, owner_source_for
 from app.platform.items.create import AREA as ITEM_AREA
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.items.owners import resolve_owner
@@ -33,19 +33,11 @@ def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
     return s.scalars(stmt).one_or_none()
 
 
-def _person(s: Session, person_id: uuid.UUID) -> Person:
-    person = _fresh(s, Person, uuid.UUID(str(person_id)))
+def _person(s: Session, person_id: uuid.UUID, name: str = "person_id") -> Person:
+    person = _fresh(s, Person, _as_uuid(person_id, name))
     if person is None:
         raise NotFound("person not found")
     return person
-
-
-def _source_for(s: Session, person: Person, step: Step, item: Item) -> str:
-    if person.role_id == step.owner_role_id:
-        return "role_at_branch" if person.branch_id is not None else "role_all_branches"
-    if holds_step_role(person, step, item):
-        return "alternate"
-    return "department_head"
 
 
 def _move_open_steps(
@@ -82,9 +74,14 @@ def _move_open_steps(
         item = items[item_id]
         step = s.get(Step, inst.step_id)
         if only_ineligible and can_own_step(s, person, step, item):
+            source = owner_source_for(s, person, step, item)
+            if inst.owner_source != source:
+                inst.owner_source = source
+                inst.lock_version += 1
+                s.flush()
             continue
         if successor is not None and can_own_step(s, successor, step, item):
-            new_owner, source = successor.id, _source_for(s, successor, step, item)
+            new_owner, source = successor.id, owner_source_for(s, successor, step, item)
         else:
             owner = resolve_owner(s, step=step, branch_id=item.branch_id, on=today)
             new_owner, source = owner.person_id, owner.source
@@ -116,7 +113,7 @@ def deactivate_person(
     person = _person(s, person_id)
     successor = None
     if successor_person_id is not None:
-        successor = _person(s, successor_person_id)
+        successor = _person(s, successor_person_id, "successor_person_id")
         if successor.id == person.id or successor.status != "active":
             raise ValidationFailed(
                 {"successor_person_id": "Choose a different active person as successor"}
@@ -160,7 +157,7 @@ def set_away(
         raise ValidationFailed({"until": "The end date cannot be before the start date"})
     stand_in = None
     if stand_in_person_id is not None:
-        stand_in = _fresh(s, Person, uuid.UUID(str(stand_in_person_id)))
+        stand_in = _fresh(s, Person, _as_uuid(stand_in_person_id, "stand_in_person_id"))
         if stand_in is None or stand_in.id == person.id or stand_in.status != "active":
             raise ValidationFailed(
                 {"stand_in_person_id": "Choose a different active person as stand-in"}
@@ -194,13 +191,13 @@ def change_role(
 ) -> Person:
     now = now or datetime.now(timezone.utc)
     person = _person(s, person_id)
-    role = _fresh(s, Role, _as_uuid(role_id))
+    role = _fresh(s, Role, _as_uuid(role_id, "role_id"))
     errors: dict[str, str] = {}
     if role is None:
         errors["role_id"] = "Unknown role"
     branch = None
     if branch_id is not None:
-        branch = _fresh(s, Branch, _as_uuid(branch_id))
+        branch = _fresh(s, Branch, _as_uuid(branch_id, "branch_id"))
         if branch is None or branch.archived_at is not None:
             errors["branch_id"] = "Choose a branch that is not archived"
     if errors:
@@ -218,10 +215,11 @@ def change_role(
             "Branch", old_branch.name if old_branch else "All branches",
             branch.name if branch else "All branches",
         ))
-    record(
-        s, actor=actor, area=AREA, entity="Person", entity_id=person.id,
-        entity_label=person.full_name, action="Role changed", changes=changes,
-    )
+    if changes:
+        record(
+            s, actor=actor, area=AREA, entity="Person", entity_id=person.id,
+            entity_label=person.full_name, action="Role changed", changes=changes,
+        )
     _move_open_steps(
         s, person=person, successor=None, only_ineligible=True,
         reason="Role changed", actor=actor, now=now,
@@ -229,8 +227,8 @@ def change_role(
     return person
 
 
-def _as_uuid(value) -> uuid.UUID:
+def _as_uuid(value, name: str) -> uuid.UUID:
     try:
         return uuid.UUID(str(value))
     except ValueError:
-        raise ValidationFailed({"id": "Invalid id"}) from None
+        raise ValidationFailed({name: "Invalid id"}) from None

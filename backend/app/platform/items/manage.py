@@ -19,7 +19,12 @@ from sqlalchemy.orm import Session
 from app.platform.audit.service import Actor, record
 from app.platform.calendar import calendar_for, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
-from app.platform.items.complete import MAX_REASON, can_own_step, is_department_head
+from app.platform.items.complete import (
+    MAX_REASON,
+    can_own_step,
+    is_department_head,
+    owner_source_for,
+)
 from app.platform.items.create import AREA
 from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUSES, Item, StepInstance
 from app.platform.items.owners import resolve_owner
@@ -90,6 +95,13 @@ def _name(s: Session, person_id: uuid.UUID | None) -> str | None:
     return person.full_name if person else None
 
 
+def _as_uuid(value, name: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        raise ValidationFailed({name: "Invalid id"}) from None
+
+
 # --- reassign ---------------------------------------------------------------------------------
 
 
@@ -108,15 +120,14 @@ def reassign_step(
     inst = ctx.inst
     if inst.status not in ACTIVE_STEP_STATUSES:
         raise Conflict("only a step that is in progress can be reassigned")
-    target = _fresh(s, Person, uuid.UUID(str(to_person_id)))
+    target = _fresh(s, Person, _as_uuid(to_person_id, "to_person_id"))
     if target is None or not can_own_step(s, target, ctx.step, ctx.item):
         raise ValidationFailed(
             {"to_person_id": "Choose an active person who can own this step"}
         )
     before = _name(s, inst.owner_person_id)
     inst.owner_person_id = target.id
-    if is_department_head(s, target, ctx.step):
-        inst.owner_source = "department_head"
+    inst.owner_source = owner_source_for(s, target, ctx.step, ctx.item)
     inst.lock_version += 1
     s.flush()
     ctx.record("Step reassigned", changes=[("Owner", before, target.full_name)], reason=reason)
