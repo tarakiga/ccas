@@ -6,3 +6,4 @@ Add each new platform model module here.
 
 from app.platform.db import PlatformBase  # noqa: F401
 from app.platform.tenancy import models as tenancy_models  # noqa: F401
+from app.platform.org import models as org_models  # noqa: F401
