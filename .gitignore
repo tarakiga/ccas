@@ -41,3 +41,21 @@ test.db
 
 # Kiro
 .kiro/
+
+# Platform docs are tracked
+!docs/**/*.md
+
+# Secrets: never commit
+*.pem
+*.key
+Test Credentials*
+TEST_LOGIN_CREDENTIALS.md
+.env.*
+!.env.example
+!.env.local.example
+
+# Local tooling and test output
+.superpowers/
+.worktrees/
+*.db
+.pytest_cache/
