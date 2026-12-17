@@ -3,12 +3,14 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.platform.audit.service import Actor, record
 from app.platform.errors import Forbidden, InUseError, NotFound, ValidationFailed
 from app.platform.org.models import Branch, Department, OptionList, OptionValue, Person, Role
+from app.platform.workflow.models import Step, WorkflowVersion
+from app.platform.workspaces.models import Workspace
 
 
 AREA = "Organisation"
@@ -29,8 +31,18 @@ def _get(s: Session, model, entity_id: uuid.UUID):
 
 
 def role_uses_in_workflows(s: Session, role_id: uuid.UUID) -> list[str]:
-    """Names of workflow steps using the role as owner or alternate. Task 7 fills this in."""
-    return []
+    """Steps (draft or published versions) using the role as owner or alternate."""
+    rows = s.execute(
+        select(Workspace.name, Step.name, Step.position)
+        .join(WorkflowVersion, WorkflowVersion.workspace_id == Workspace.id)
+        .join(Step, Step.version_id == WorkflowVersion.id)
+        .where(
+            WorkflowVersion.status != "retired",
+            or_(Step.owner_role_id == role_id, Step.alternate_role_id == role_id),
+        )
+        .order_by(Workspace.name, WorkflowVersion.number, Step.position)
+    )
+    return [f"{ws}: {step}" for ws, step, _ in rows]
 
 
 def _role_uses(s: Session, role_id: uuid.UUID) -> list[str]:
