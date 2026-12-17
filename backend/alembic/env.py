@@ -13,13 +13,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from app.config import settings
 from app.database import Base
 from app.models import *  # Import all models to ensure they're registered
+from app.platform.models import PlatformBase  # Registers every platform model
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 
 # Set the SQLAlchemy URL from settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Only fall back to the app settings when the caller (CLI default, tests)
+# has not already set a URL on the Alembic Config.
+_ini_url = config.get_main_option("sqlalchemy.url")
+if not _ini_url or _ini_url.startswith("driver://"):
+    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -28,7 +33,7 @@ if config.config_file_name is not None:
 
 # add your model's MetaData object here
 # for 'autogenerate' support
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, PlatformBase.metadata]
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
