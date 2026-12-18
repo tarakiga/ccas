@@ -1,0 +1,57 @@
+/**
+ * Labels and colours for system option lists in the shell. A list is found by
+ * its `key`; its values are read in position order. When the organisation has
+ * no such list (or no value at that position), the catalogue's template
+ * default is used.
+ */
+import type { ItemRow } from '@/lib/platform/api/endpoints/items'
+import type { OptionList } from '@/lib/platform/api/types'
+import { t } from '@/lib/platform/messages'
+
+export interface OptionLabel {
+  label: string
+  colour: string | null
+}
+
+type Lookup = (key: string) => OptionList | undefined
+
+function valueAt(optionByKey: Lookup, key: string, index: number) {
+  const list = optionByKey(key)
+  if (!list) return undefined
+  return [...list.values].sort((a, b) => a.position - b.position)[index]
+}
+
+const ESCALATION_DEFAULT_COLOURS = ['#6B7280', '#F59E0B', '#F97316', '#DC2626']
+
+/** Escalation level 0 (due) to 3 (with management), from the `escalation_level` list. */
+export function escalationLabel(optionByKey: Lookup, level: number): OptionLabel {
+  const index = Math.max(0, Math.min(3, level))
+  const value = valueAt(optionByKey, 'escalation_level', index)
+  return value
+    ? { label: value.label, colour: value.colour }
+    : { label: t(`shell.escalation.${index}`), colour: ESCALATION_DEFAULT_COLOURS[index] }
+}
+
+// Positions in the `item_status` list (template order): in progress, at risk,
+// delayed, completed, cancelled.
+const STATUS_INDEX = { open: 0, atRisk: 1, delayed: 2, done: 3, cancelled: 4 } as const
+const STATUS_DEFAULT_COLOURS = ['#3B82F6', '#F59E0B', '#EF4444', '#10B981', '#6B7280']
+type StatusKey = keyof typeof STATUS_INDEX
+
+function statusKey(row: Pick<ItemRow, 'status' | 'days_late' | 'risk'>): StatusKey {
+  if (row.status === 'done') return 'done'
+  if (row.status === 'cancelled') return 'cancelled'
+  if (row.days_late > 0) return 'delayed'
+  if (row.risk === 'high' || row.risk === 'critical') return 'atRisk'
+  return 'open'
+}
+
+/** The item's status badge, from the `item_status` list. */
+export function itemStatusLabel(optionByKey: Lookup, row: Pick<ItemRow, 'status' | 'days_late' | 'risk'>): OptionLabel {
+  const key = statusKey(row)
+  const index = STATUS_INDEX[key]
+  const value = valueAt(optionByKey, 'item_status', index)
+  return value
+    ? { label: value.label, colour: value.colour }
+    : { label: t(`shell.status.${key}`), colour: STATUS_DEFAULT_COLOURS[index] }
+}
