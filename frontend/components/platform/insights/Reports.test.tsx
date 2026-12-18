@@ -13,7 +13,7 @@ jest.mock('@/lib/platform/api/client', () => ({ apiFetch: (...args: unknown[]) =
 import type { Metrics as MetricsData } from '@/lib/platform/api/endpoints/insights'
 import { makeSession, SessionWrapper } from '@/lib/platform/session/testing'
 import { periodRange, todayIn } from './period'
-import { Reports, summaryCsv } from './Reports'
+import { csvCell, Reports, summaryCsv } from './Reports'
 
 function makeMetrics(summary: Partial<MetricsData['summary']> = {}): MetricsData {
   return {
@@ -78,4 +78,38 @@ it('csv holds the visible summary with the cost when one is set', () => {
   expect(lines).toContain('Branch,All branches')
   expect(lines).toContain('Average cycle time,12.1 days')
   expect(lines).toContain('Estimated cost of delay,"1,500.00"')
+})
+
+describe('csvCell', () => {
+  it('neutralises text that would run as a formula', () => {
+    expect(csvCell('=SUM(A1)')).toBe("'=SUM(A1)")
+    expect(csvCell('@cmd')).toBe("'@cmd")
+    expect(csvCell('+1')).toBe("'+1")
+    expect(csvCell('-2+3')).toBe("'-2+3")
+    expect(csvCell('\tTab')).toBe("'\tTab")
+    expect(csvCell('\rReturn')).toBe(`"'\rReturn"`)
+  })
+
+  it('still quotes commas and quotes, after neutralising', () => {
+    expect(csvCell('Muscat, "North"')).toBe('"Muscat, ""North"""')
+    expect(csvCell('=A1,B1')).toBe(`"'=A1,B1"`)
+  })
+
+  it('leaves plain labels and numbers alone', () => {
+    expect(csvCell('Average cycle time')).toBe('Average cycle time')
+    expect(csvCell(-4)).toBe('-4')
+    expect(csvCell(6)).toBe('6')
+  })
+
+  it('neutralises an organisation-configured branch name in the export', () => {
+    const session = makeSession({
+      session: {
+        branchId: 'bx',
+        branches: [{ id: 'bx', name: '=HYPERLINK("x")', city: null, kind: 'office', archived_at: null }],
+      },
+    })
+    const lines = summaryCsv(makeMetrics(), session, 'last7Days', { from: '2026-12-13', to: '2026-12-19' }).split('\r\n')
+    expect(lines).toContain(`Branch,"'=HYPERLINK(""x"")"`)
+    expect(lines).toContain('Late days,6')
+  })
 })

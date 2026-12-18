@@ -61,8 +61,19 @@ export function summaryValues(data: MetricsData, session: Session): SummaryValue
   }
 }
 
-function csvCell(value: string): string {
-  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+// A text cell starting with one of these runs as a formula in Excel or Sheets.
+const FORMULA_START = /^[=+\-@\t\r]/
+
+/**
+ * One CSV cell. Text (labels and organisation-configured names) is neutralised
+ * against formula injection with a leading single quote, then quoted when it
+ * holds a quote, comma or line break. Numbers take a separate path and are
+ * written as plain numbers, so a negative number stays a number.
+ */
+export function csvCell(value: string | number): string {
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
+  const safe = FORMULA_START.test(value) ? `'${value}` : value
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
 }
 
 /** The visible summary as CSV text: one measure per line. */
@@ -76,7 +87,7 @@ export function summaryCsv(
   const branch = session.branchId
     ? (session.branches.find((b) => b.id === session.branchId)?.name ?? session.branchId)
     : t('ui.branch.all')
-  const rows: Array<[string, string]> = [
+  const rows: Array<[string, string | number]> = [
     [t('reports.csv.measure'), t('reports.csv.value')],
     [t('reports.csv.period'), t(`metrics.period.${period}`)],
     [t('reports.csv.from'), range.from],
@@ -88,7 +99,7 @@ export function summaryCsv(
     [t('reports.csv.byItem', { item: session.workspace.item_one }), values.byItem],
     [t('reports.csv.goal'), values.goal],
     [t('reports.cost'), values.cost],
-    [t('reports.csv.lateDays'), t('metrics.count', { count: data.summary.late_days })],
+    [t('reports.csv.lateDays'), data.summary.late_days],
   ]
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }
