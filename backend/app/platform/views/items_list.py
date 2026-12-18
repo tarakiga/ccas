@@ -14,6 +14,7 @@ from app.platform.org.models import Department, Person
 from app.platform.views.common import (
     MAX_PAGE_SIZE,
     Page,
+    like_pattern,
     overdue_cutoff,
     overdue_days,
     risk_for,
@@ -52,11 +53,6 @@ class ItemRow:
     days_late: int = 0
     risk: str = "low"
     open_steps: list[OpenStep] = field(default_factory=list)
-
-
-def _like_pattern(q: str) -> str:
-    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
 
 
 def list_items(
@@ -136,7 +132,7 @@ def list_items(
                 StepInstance.target_date <= soon_limit(cal, workspace, today),
             ))
     if q:
-        pattern = _like_pattern(q)
+        pattern = like_pattern(q)
         kv = func.jsonb_each_text(Item.values).table_valued(
             literal_column("key"), literal_column("value")
         ).alias("kv")

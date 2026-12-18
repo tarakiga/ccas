@@ -36,6 +36,12 @@ class Page(Generic[T]):
     page_size: int
 
 
+def like_pattern(q: str) -> str:
+    """A ``%q%`` pattern with ``\\``, ``%`` and ``_`` escaped; use with ``escape="\\"``."""
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def overdue_days(cal: WorkCalendar, workspace: Workspace, target: date | None, today: date) -> int:
     """Working days past ``target`` (the escalation module's definition); never negative."""
     if target is None or target >= today:

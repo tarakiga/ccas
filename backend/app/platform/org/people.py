@@ -25,6 +25,9 @@ from app.platform.workflow.models import Step
 from app.platform.workspaces.models import Workspace
 
 AREA = "People"
+# Audit entity and action for a password reset the person asked for.
+PASSWORD_ENTITY = "Password"
+PASSWORD_RESET_ACTION = "Requested"
 
 
 def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
@@ -466,6 +469,18 @@ def set_preferences(
         entity_label=person.full_name, action="Preferences changed", changes=changes,
     )
     return person
+
+
+def request_password_reset(s: Session, *, actor: Actor, person: Person, provider) -> None:
+    """Ask the identity provider to email the person its own reset link, then audit it.
+
+    The platform never sees a password or a reset token. A provider failure raises
+    ``IdentityProviderUnavailable`` before anything is written."""
+    provider.send_password_reset(person.email)
+    record(
+        s, actor=actor, area=AREA, entity=PASSWORD_ENTITY, entity_id=person.id,
+        entity_label=person.full_name, action=PASSWORD_RESET_ACTION,
+    )
 
 
 def person_for_sign_in(

@@ -7,12 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.platform.api import schemas as sc
 from app.platform.api.routing import platform_api_router
+from app.platform.audit.query import item_activity
 from app.platform.auth.identity import actor_for, current_person, tenant_session
 from app.platform.auth.levels import require
+from app.platform.errors import NotFound
 from app.platform.items import manage
 from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
-from app.platform.items.models import StepInstance
+from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Person
 from app.platform.views.item_detail import item_detail
 from app.platform.views.items_list import list_items
@@ -98,6 +100,28 @@ def get_item(
     s: Session = Depends(tenant_session),
 ):
     return item_out(s, item_id)
+
+
+@router.put("/items/{item_id}", response_model=sc.ItemOut, tags=TAGS)
+def edit_item(
+    item_id: uuid.UUID, body: sc.ItemEdit, person: Person = Depends(require("2")),
+    s: Session = Depends(tenant_session),
+):
+    """Change the item's own values (not step fields, the key date or the branch)."""
+    manage.edit_item(s, actor=actor_for(person), item_id=item_id, values=body.values)
+    return item_out(s, item_id)
+
+
+@router.get("/items/{item_id}/activity", response_model=list[sc.AuditEntryOut], tags=TAGS)
+def get_item_activity(
+    item_id: uuid.UUID, limit: int = 50, person: Person = Depends(current_person),
+    s: Session = Depends(tenant_session),
+):
+    """Audit entries for the item and its steps, newest first. Open to every level."""
+    item = s.get(Item, item_id)  # row-level security: another organisation's item is 404
+    if item is None:
+        raise NotFound("item not found")
+    return [sc.AuditEntryOut.model_validate(e) for e in item_activity(s, item.id, limit=limit)]
 
 
 @router.put("/items/{item_id}/key-date", response_model=sc.ItemOut, tags=TAGS)

@@ -8,6 +8,7 @@ change, so a stale screen cannot overwrite them.
 Who may: the head of the step's department or a person at level ``admin``;
 the current owner may also mark a step as waiting. Changing a key date is for
 an admin or the head of a department that has a step in the item's workflow.
+Editing an item's own values is for level 2 and above (checked by the API).
 Cancelling an item is for an admin only.
 
 Only an open item can be changed; a step of a done item may still be reopened
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.platform.audit.service import Actor, record
 from app.platform.calendar import add_days, calendar_for, days_between, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.platform.fields.validate import validate_values
 from app.platform.items.complete import (
     MAX_REASON,
     can_own_step,
@@ -33,6 +35,7 @@ from app.platform.items.create import AREA
 from app.platform.items.models import (
     ACTIVE_STEP_STATUSES,
     FINISHED_STEP_STATUSES,
+    ITEM_UPDATED_ACTION,
     SENT_BACK_ACTION,
     SENT_BACK_FIELD,
     STEP_REOPENED_ACTION,
@@ -546,6 +549,55 @@ def change_key_date(
         entity=workspace.item_one, entity_id=item.id, entity_label=item.reference,
         action="Key date changed",
         changes=[(key_field.label, before, new_date)], reason=reason,
+        workspace_id=workspace.id,
+    )
+    return item
+
+
+# --- editing an item's values -----------------------------------------------------------------
+
+NOT_OPEN = "This item is no longer open."
+
+
+def edit_item(s: Session, *, actor: Actor, item_id: uuid.UUID, values: dict) -> Item:
+    """Change the item's own values (the caller checks the level).
+
+    Only item fields other than the key date are editable: step fields, the key
+    date (see ``change_key_date``) and the branch are reported as unknown fields
+    by the validator. Keys left out keep their value; an empty value clears an
+    optional field. One ``Updated`` entry lists the changed fields; nothing
+    changed writes nothing.
+    """
+    item = _fresh(s, Item, item_id, lock=True)
+    if item is None:
+        raise NotFound("item not found")
+    if item.status != "open":
+        raise Conflict(NOT_OPEN)
+    editable = [
+        f for f in s.scalars(
+            select(FieldDefinition)
+            .where(FieldDefinition.version_id == item.version_id,
+                   FieldDefinition.step_id.is_(None))
+            .order_by(FieldDefinition.position)
+        )
+        if not f.key_date
+    ]
+    keys = {f.key for f in editable}
+    current = {k: v for k, v in (item.values or {}).items() if k in keys}
+    cleaned = validate_values(s, editable, {**current, **values}, on_create=False)
+    changes = [
+        (f.label, current.get(f.key), cleaned.get(f.key))
+        for f in editable if current.get(f.key) != cleaned.get(f.key)
+    ]
+    if not changes:
+        return item
+    kept = {k: v for k, v in (item.values or {}).items() if k not in keys}
+    item.values = {**kept, **cleaned}
+    s.flush()
+    workspace = s.get(Workspace, item.workspace_id)
+    record(
+        s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
+        entity_label=item.reference, action=ITEM_UPDATED_ACTION, changes=changes,
         workspace_id=workspace.id,
     )
     return item

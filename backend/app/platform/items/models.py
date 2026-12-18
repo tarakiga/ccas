@@ -36,6 +36,8 @@ FINISHED_STEP_STATUSES = ("done", "skipped")
 STEP_REOPENED_ACTION = "Step reopened"
 SENT_BACK_ACTION = "Sent back"
 SENT_BACK_FIELD = "Sent back to"
+# Audit action for a change to an item's own values (PUT /items/{id}).
+ITEM_UPDATED_ACTION = "Updated"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

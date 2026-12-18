@@ -291,6 +291,12 @@ class ItemCreate(_In):
     values: dict[str, Any] = {}
 
 
+class ItemEdit(_In):
+    """Item values to change; keys left out keep their value."""
+
+    values: dict[str, Any]
+
+
 class StepInstanceOut(BaseModel):
     instance_id: uuid.UUID
     step_id: uuid.UUID

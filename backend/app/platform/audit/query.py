@@ -3,11 +3,12 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.platform.audit.models import AuditEntry
-from app.platform.views.common import MAX_PAGE_SIZE, Page
+from app.platform.items.models import StepInstance
+from app.platform.views.common import MAX_PAGE_SIZE, Page, like_pattern
 
 
 def list_entries(
@@ -19,6 +20,8 @@ def list_entries(
     actor_person_id: uuid.UUID | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
+    action: str | None = None,
+    q: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> Page[AuditEntry]:
@@ -37,6 +40,16 @@ def list_entries(
         conditions.append(AuditEntry.at >= since)
     if until is not None:
         conditions.append(AuditEntry.at < until)
+    if action is not None:
+        conditions.append(AuditEntry.action == action)
+    if q is not None and q.strip():
+        # Bound parameter with LIKE wildcards escaped: the text is matched literally.
+        pattern = like_pattern(q.strip())
+        conditions.append(or_(
+            AuditEntry.actor_label.ilike(pattern, escape="\\"),
+            AuditEntry.entity_label.ilike(pattern, escape="\\"),
+            cast(AuditEntry.entity_id, Text).ilike(pattern, escape="\\"),
+        ))
     total = s.scalar(select(func.count()).select_from(AuditEntry).where(*conditions)) or 0
     rows = list(s.scalars(
         select(AuditEntry)
@@ -46,3 +59,15 @@ def list_entries(
         .offset((page - 1) * page_size)
     ))
     return Page(items=rows, total=total, page=page, page_size=page_size)
+
+
+def item_activity(s: Session, item_id: uuid.UUID, *, limit: int = 50) -> list[AuditEntry]:
+    """Entries about the item and its step instances, newest first (at most ``limit``)."""
+    limit = min(max(limit, 1), MAX_PAGE_SIZE)
+    instance_ids = select(StepInstance.id).where(StepInstance.item_id == item_id)
+    return list(s.scalars(
+        select(AuditEntry)
+        .where(or_(AuditEntry.entity_id == item_id, AuditEntry.entity_id.in_(instance_ids)))
+        .order_by(AuditEntry.at.desc(), AuditEntry.id)
+        .limit(limit)
+    ))

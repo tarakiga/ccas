@@ -25,15 +25,19 @@ def get_audit(
     actor_person_id: uuid.UUID | None = None,
     since: datetime | None = Query(None, alias="from"),
     until: datetime | None = Query(None, alias="to"),
+    action: str | None = None,
+    q: str | None = None,
     page: int = 1,
     page_size: int = 50,
     person: Person = Depends(require("auditor")),
     s: Session = Depends(tenant_session),
 ):
+    """``action`` matches exactly; ``q`` matches the actor label, the entity label or
+    the entity id, ignoring case."""
     result = list_entries(
         s, area=area, entity_id=entity_id, workspace_id=workspace_id,
-        actor_person_id=actor_person_id, since=since, until=until, page=page,
-        page_size=page_size,
+        actor_person_id=actor_person_id, since=since, until=until, action=action, q=q,
+        page=page, page_size=page_size,
     )
     return sc.AuditPage(
         items=[sc.AuditEntryOut.model_validate(e) for e in result.items],
