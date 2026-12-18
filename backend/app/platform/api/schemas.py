@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -429,6 +429,29 @@ class AuditPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# --- public (before sign-in) and development sign-in -------------------------------------------
+
+
+class PublicOrganisationOut(BaseModel):
+    """Branding for the sign-in page. For ``kind == "staff"`` every other field is null."""
+
+    kind: Literal["organisation", "staff"]
+    name: str | None = None
+    display_name: str | None = None
+    tagline: str | None = None
+    logo_url: str | None = None
+    colours: dict | None = None
+    identity_org_id: str | None = None
+
+
+class DevTokenIn(_In):
+    email: str
+
+
+class DevTokenOut(BaseModel):
+    access_token: str
 
 
 # --- platform staff ---------------------------------------------------------------------------

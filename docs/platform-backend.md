@@ -85,6 +85,39 @@ Requests identify the organisation by the `Host` header (`<subdomain>.<PLATFORM_
 when testing locally send that header, or map the names in your hosts file. The staff console is
 at host `staff.<PLATFORM_DOMAIN>`.
 
+### Development sign-in
+
+For local development and end-to-end tests the API can issue its own tokens, so no Auth0
+tenant is needed:
+
+```bash
+export DEBUG=true
+export DEV_AUTH_SECRET=some-long-random-string    # any value; never set it outside development
+curl -X POST http://127.0.0.1:8000/api/v2/dev/token \
+     -H 'Content-Type: application/json' -d '{"email": "admin@example.test"}'
+# {"access_token": "..."}
+```
+
+- `POST /api/v2/dev/token {email}` answers 404 unless both `DEBUG` and `DEV_AUTH_SECRET` are set
+  (checked on every request). A malformed email is 422 `{"errors": {"email": ...}}`.
+- The token is an HS256 JWT signed with `DEV_AUTH_SECRET`: `iss: "platform-dev"`,
+  `sub: "dev|<email>"`, `email`, `email_verified: true`, valid for 12 hours.
+- Send it as `Authorization: Bearer <token>`. Any HMAC (`HS*`) token is checked only as a
+  development token and never reaches the Auth0 validator; with `DEBUG` off or no secret it is
+  401 `Invalid token`.
+- It signs in through the usual rules: the organisation comes from the host, an invited person
+  with that email is activated (and linked to `dev|<email>`), and an existing person is found by
+  that email. Anyone else is 403.
+- `X-Platform-Host: <subdomain>.<PLATFORM_DOMAIN>` stands in for `Host` when `DEBUG` is on, so a
+  frontend served from plain `localhost` can reach an organisation or the staff console. It is
+  ignored when `DEBUG` is off.
+
+`GET /api/v2/public/organisation` needs no token. It returns the branding for the sign-in page
+of the host's organisation (`kind: "organisation"`, `name`, `display_name`, `tagline`,
+`logo_url`, `colours`, `identity_org_id`), `kind: "staff"` with every other field null on the
+staff host, and 404 `Unknown organisation` for anything else (including suspended or archived
+organisations and the bare platform domain).
+
 For Celery (escalation tick and digest) run a worker and beat with `run_celery.py` / the
 `celery_app` and set `PLATFORM_DATABASE_URL` and `PLATFORM_OWNER_DATABASE_URL` for both.
 

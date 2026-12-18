@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     AUTH0_MGMT_CLIENT_SECRET: Optional[str] = None
     # The application client invitations sign in to (required with the above).
     AUTH0_APP_CLIENT_ID: Optional[str] = None
+    # Development sign-in (POST /api/v2/dev/token, HS256 tokens). Honoured only
+    # when DEBUG is also on; leave unset everywhere else.
+    DEV_AUTH_SECRET: Optional[str] = None
 
     # Email/SMTP
     SMTP_HOST: str
