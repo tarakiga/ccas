@@ -42,6 +42,16 @@ function mix(from: Rgb, to: Rgb, amount: number): Rgb {
   return from.map((c, i) => c + (to[i] - c) * amount) as Rgb
 }
 
+/**
+ * `hex` moved `amount` (0 to 1) of the way toward white or black, as `#RRGGBB`.
+ * Returns null for a value that is not a hex colour.
+ */
+export function mixHex(hex: string, toward: 'white' | 'black', amount: number): string | null {
+  const rgb = parseHex(hex)
+  if (!rgb) return null
+  return toHex(mix(rgb, toward === 'white' ? [255, 255, 255] : [0, 0, 0], amount))
+}
+
 function luminance(rgb: Rgb): number {
   const [r, g, b] = rgb.map((c) => {
     const s = c / 255
