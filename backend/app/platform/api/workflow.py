@@ -25,6 +25,7 @@ def _out(detail: read.VersionDetail) -> sc.WorkflowOut:
         published_at=v.published_at,
         stages=[sc.StageOut.model_validate(x) for x in detail.stages],
         steps=[sc.StepOut.model_validate(x) for x in detail.steps],
+        fields=[sc.FieldOut.model_validate(x) for x in detail.fields],
     )
 
 

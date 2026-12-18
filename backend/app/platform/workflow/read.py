@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.platform.errors import NotFound
-from app.platform.workflow.models import Stage, Step, WorkflowVersion
+from app.platform.workflow.models import FieldDefinition, Stage, Step, WorkflowVersion
 from app.platform.workspaces.models import Workspace
 
 
@@ -16,6 +16,8 @@ class VersionDetail:
     version: WorkflowVersion
     stages: list[Stage]
     steps: list[Step]
+    # Every field of the version: item fields (step_id None) first, then step fields.
+    fields: list[FieldDefinition]
 
 
 def _workspace(s: Session, workspace_id: uuid.UUID) -> Workspace:
@@ -35,7 +37,15 @@ def version_detail(s: Session, version_id: uuid.UUID) -> VersionDetail:
     steps = list(s.scalars(
         select(Step).where(Step.version_id == version.id).order_by(Step.position, Step.key)
     ))
-    return VersionDetail(version=version, stages=stages, steps=steps)
+    fields = list(s.scalars(
+        select(FieldDefinition)
+        .where(FieldDefinition.version_id == version.id)
+        .order_by(
+            FieldDefinition.step_id.is_not(None), FieldDefinition.step_id,
+            FieldDefinition.position, FieldDefinition.key,
+        )
+    ))
+    return VersionDetail(version=version, stages=stages, steps=steps, fields=fields)
 
 
 def _latest(s: Session, workspace_id: uuid.UUID, status: str) -> VersionDetail:

@@ -113,6 +113,11 @@ class StepInstance(TenantMixin, PlatformBase):
     # Local date the step started waiting on an external party; the target moves
     # forward by the days spent waiting when it resumes.
     waiting_since: Mapped[date | None] = mapped_column(Date)
+    # Who the step is waiting on (a value of the ``waiting_on`` list) and when it is expected.
+    waiting_party_value_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("option_value.id")
+    )
+    waiting_expected_on: Mapped[date | None] = mapped_column(Date)
     lock_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

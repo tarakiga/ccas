@@ -35,6 +35,8 @@ def instance_out(s: Session, inst: StepInstance, step: Step | None = None) -> sc
         done_on=inst.done_on, completed_by=inst.completed_by,
         on_behalf_reason=inst.on_behalf_reason, backdated=inst.backdated, values=inst.values,
         escalation_level=inst.escalation_level, lock_version=inst.lock_version,
+        waiting_party_label=manage.option_label(s, inst.waiting_party_value_id),
+        waiting_expected_on=inst.waiting_expected_on,
     )
 
 
@@ -128,6 +130,7 @@ def complete(
     opened = complete_step(
         s, actor_person=person, instance_id=instance_id, lock_version=body.lock_version,
         values=body.values, done_on=body.done_on, on_behalf_reason=body.on_behalf_reason,
+        delay_reason_value_id=body.delay_reason_value_id, note=body.note,
     )
     return sc.OpenedOut(opened=[instance_out(s, inst) for inst in opened])
 
@@ -183,6 +186,7 @@ def waiting(
     s: Session = Depends(tenant_session),
 ):
     inst = manage.set_waiting(
-        s, actor_person=person, instance_id=instance_id, waiting=body.waiting, note=body.note
+        s, actor_person=person, instance_id=instance_id, waiting=body.waiting, note=body.note,
+        party_value_id=body.party_value_id, expected_on=body.expected_on,
     )
     return instance_out(s, inst)

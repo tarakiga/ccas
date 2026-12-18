@@ -27,7 +27,7 @@ from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.platform.fields.validate import validate_values
 from app.platform.items.create import AREA, open_ready_steps
 from app.platform.items.models import Item, StepInstance
-from app.platform.org.models import Department, Person, Role
+from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
 
@@ -97,6 +97,28 @@ def _on_behalf_reason(
     return reason.strip()
 
 
+def _delay_reason_label(s: Session, value_id) -> str | None:
+    """The label of an active value of the ``delay_reason`` list, else a 422."""
+    if value_id is None:
+        return None
+    message = {"delay_reason_value_id": "Choose a reason from the list."}
+    try:
+        value = s.get(OptionValue, uuid.UUID(str(value_id)))
+    except ValueError:
+        raise ValidationFailed(message) from None
+    option_list = s.get(OptionList, value.list_id) if value is not None else None
+    if option_list is None or option_list.key != "delay_reason" or value.archived_at is not None:
+        raise ValidationFailed(message)
+    return value.label
+
+
+def _note(note: str | None) -> str | None:
+    text = (note or "").strip()
+    if len(text) > MAX_REASON:
+        raise ValidationFailed({"note": f"Keep the note under {MAX_REASON} characters"})
+    return text or None
+
+
 def complete_step(
     s: Session,
     *,
@@ -107,9 +129,16 @@ def complete_step(
     done_on: date | None = None,
     on_behalf_reason: str | None = None,
     skip: bool = False,
+    delay_reason_value_id: uuid.UUID | None = None,
+    note: str | None = None,
     now: datetime | None = None,
 ) -> list[StepInstance]:
     """Complete (or, for an optional step, skip) one open step instance.
+
+    A delay reason (a value of the ``delay_reason`` list) and a note are only
+    recorded in the audit entry: the reason as a change row, the note as the
+    entry's reason. With both a note and an on-behalf reason, the on-behalf
+    reason becomes a change row instead.
 
     Returns the step instances newly opened as a result.
     """
@@ -136,6 +165,8 @@ def complete_step(
 
     if skip and not step.optional:
         raise ValidationFailed({"skip": "This step is required and cannot be skipped"})
+    delay_reason = _delay_reason_label(s, delay_reason_value_id)
+    note = _note(note)
 
     cal = calendar_for(s, item.organisation_id)
     today = local_date(cal, now)
@@ -185,12 +216,19 @@ def complete_step(
     workspace = s.get(Workspace, item.workspace_id)
     audit_actor = Actor(person_id=actor.id, label=actor.full_name)
     labels = {f.key: f.label for f in fields}
+    changes = [(labels[k], None, v) for k, v in cleaned.items()]
+    if delay_reason is not None:
+        changes.append(("Delay reason", None, delay_reason))
+    entry_reason = reason
+    if note is not None:
+        if reason is not None:
+            changes.append(("On behalf reason", None, reason))
+        entry_reason = note
     record(
         s, actor=audit_actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
         entity_label=f"{item.reference}: {step.name}",
         action="Step skipped" if skip else "Step completed",
-        changes=[(labels[k], None, v) for k, v in cleaned.items()],
-        reason=reason, workspace_id=workspace.id,
+        changes=changes, reason=entry_reason, workspace_id=workspace.id,
     )
 
     was_open = item.status == "open"

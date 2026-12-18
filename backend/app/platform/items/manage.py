@@ -34,7 +34,7 @@ from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUS
 from app.platform.items.owners import resolve_owner
 from app.platform.escalation.ladder import ladder_for, level_now
 from app.platform.items.targets import target_for
-from app.platform.org.models import Department, Person, Role
+from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.models import Organisation
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
@@ -208,7 +208,7 @@ def _reopen(
     inst.on_behalf_reason = None
     inst.opened_at = now
     inst.escalation_level = 0
-    inst.waiting_since = None
+    _clear_waiting(inst)
     inst.lock_version += 1
     if step.automatic:
         inst.owner_person_id, inst.owner_source, inst.target_date = None, "automatic", None
@@ -240,7 +240,7 @@ def _make_pending(inst: StepInstance) -> None:
     inst.target_date = None
     inst.opened_at = None
     inst.escalation_level = 0
-    inst.waiting_since = None
+    _clear_waiting(inst)
     inst.lock_version += 1
 
 
@@ -340,6 +340,28 @@ def send_back(
 # --- waiting on an external party -------------------------------------------------------------
 
 
+def _clear_waiting(inst: StepInstance) -> None:
+    inst.waiting_since = None
+    inst.waiting_party_value_id = None
+    inst.waiting_expected_on = None
+
+
+def _option_value_in(
+    s: Session, value_id, list_key: str, field: str, message: str
+) -> OptionValue:
+    """An active value of the organisation's list with ``list_key``, else a 422 on ``field``."""
+    value = s.get(OptionValue, _as_uuid(value_id, field))
+    option_list = s.get(OptionList, value.list_id) if value is not None else None
+    if option_list is None or option_list.key != list_key or value.archived_at is not None:
+        raise ValidationFailed({field: message})
+    return value
+
+
+def option_label(s: Session, value_id: uuid.UUID | None) -> str | None:
+    value = s.get(OptionValue, value_id) if value_id else None
+    return value.label if value else None
+
+
 def set_waiting(
     s: Session,
     *,
@@ -347,27 +369,50 @@ def set_waiting(
     instance_id: uuid.UUID,
     waiting: bool,
     note: str | None,
+    party_value_id: uuid.UUID | None = None,
+    expected_on: date | None = None,
     now: datetime | None = None,
 ) -> StepInstance:
     """Waiting pauses the clock: on resuming, the target moves forward by the days
-    spent waiting (counted in the workspace's mode) and the level is re-evaluated."""
+    spent waiting (counted in the workspace's mode) and the level is re-evaluated.
+
+    Starting to wait needs who the step waits on (a value of the ``waiting_on``
+    list) and when it is expected (today or later, in the organisation's time
+    zone). Resuming clears both."""
     now = now or datetime.now(timezone.utc)
     ctx = _Ctx(s, actor_person, instance_id)
     inst = ctx.inst
     if inst.owner_person_id != ctx.actor.id:
         _require_manager(s, ctx)
     note = _reason(note, required=False)
+    cal = calendar_for(s, ctx.item.organisation_id)
+    today = local_date(cal, now)
+    party = None
+    if waiting:
+        errors = {}
+        if party_value_id is None:
+            errors["party_value_id"] = "Choose who you are waiting on."
+        if expected_on is None:
+            errors["expected_on"] = "Choose a date for when you expect it."
+        elif expected_on < today:
+            errors["expected_on"] = "Choose today or a later date."
+        if errors:
+            raise ValidationFailed(errors)
+        party = _option_value_in(
+            s, party_value_id, "waiting_on", "party_value_id", "Choose who you are waiting on."
+        )
     expected, new = ("open", "waiting_external") if waiting else ("waiting_external", "open")
     if inst.status != expected:
         raise Conflict(
             "this step is not in progress" if waiting else "this step is not waiting"
         )
-    cal = calendar_for(s, ctx.item.organisation_id)
-    today = local_date(cal, now)
     changes: list[tuple] = [("Status", expected, new)]
     inst.status = new
     if waiting:
         inst.waiting_since = today
+        inst.waiting_party_value_id = party.id
+        inst.waiting_expected_on = expected_on
+        changes += [("Waiting on", None, party.label), ("Expected on", None, expected_on)]
     else:
         before = inst.target_date
         mode = ctx.workspace.on_time.get("mode", "working")
@@ -377,7 +422,11 @@ def set_waiting(
         )
         if before is not None and spent:
             inst.target_date = add_days(cal, before, spent, mode)
-        inst.waiting_since = None
+        changes += [
+            ("Waiting on", option_label(s, inst.waiting_party_value_id), None),
+            ("Expected on", inst.waiting_expected_on, None),
+        ]
+        _clear_waiting(inst)
         # Outside the tick a level may only go down; the tick raises it and alerts.
         inst.escalation_level = min(inst.escalation_level, _level(
             s, ctx.item, ctx.workspace, ctx.step, inst.target_date, today

@@ -38,16 +38,26 @@ def _by_name(s: Session, model, name: str, *extra):
 def _option_lists(s: Session, tpl: TemplateDef, org_id: uuid.UUID) -> dict[str, OptionList]:
     result: dict[str, OptionList] = {}
     for odef in tpl.option_lists:
-        existing = _by_name(s, OptionList, odef.name)
+        # A keyed list is shared by every template that names the key.
+        existing = None
+        if odef.key:
+            existing = s.scalars(
+                select(OptionList).where(OptionList.key == odef.key).limit(1)
+            ).first()
+        if existing is None:
+            # A list of the same name made before keys existed is reused as it is.
+            existing = _by_name(s, OptionList, odef.name)
         if existing is None:
             existing = OptionList(
-                organisation_id=org_id, name=odef.name, system=True, template_code=tpl.code
+                organisation_id=org_id, name=odef.name, system=True, template_code=tpl.code,
+                key=odef.key,
             )
             s.add(existing)
             s.flush()
-            for position, label in enumerate(odef.values):
+            for position, vdef in enumerate(odef.values):
                 s.add(OptionValue(
-                    organisation_id=org_id, list_id=existing.id, label=label, position=position
+                    organisation_id=org_id, list_id=existing.id, label=vdef.label,
+                    colour=vdef.colour, position=position,
                 ))
         result[odef.name.lower()] = existing
     return result

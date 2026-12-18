@@ -203,7 +203,9 @@ def add_option_value(
     list_id: uuid.UUID, body: sc.OptionValueIn, person: Person = Depends(ADMIN),
     s: Session = Depends(tenant_session),
 ):
-    return service.add_option_value(s, list_id, actor=actor_for(person), label=body.label)
+    return service.add_option_value(
+        s, list_id, actor=actor_for(person), label=body.label, colour=body.colour
+    )
 
 
 @router.put("/option-values/{value_id}", response_model=sc.OptionValueOut,
@@ -212,8 +214,10 @@ def update_option_value(
     value_id: uuid.UUID, body: sc.OptionValueUpdate, person: Person = Depends(ADMIN),
     s: Session = Depends(tenant_session),
 ):
+    colour = body.colour if "colour" in body.model_fields_set else service.KEEP
     return service.update_option_value(
-        s, value_id, actor=actor_for(person), label=body.label, position=body.position
+        s, value_id, actor=actor_for(person), label=body.label, position=body.position,
+        colour=colour,
     )
 
 

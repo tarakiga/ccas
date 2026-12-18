@@ -23,6 +23,12 @@ from app.platform.db import PlatformBase, TenantMixin
 BRANCH_KINDS = ("office", "warehouse", "showroom", "site")
 ROLE_LEVELS = ("1", "2", "3", "admin", "auditor")
 PERSON_STATUSES = ("invited", "active", "deactivated")
+# Option lists the screens look up by key (labels and colours of badges come from them).
+OPTION_LIST_KEYS = (
+    "item_status", "risk_level", "escalation_level", "urgency", "waiting_on", "delay_reason",
+    "currency",
+)
+COLOUR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -95,6 +101,12 @@ class Person(TenantMixin, PlatformBase):
 
 class OptionList(TenantMixin, PlatformBase):
     __tablename__ = "option_list"
+    __table_args__ = (
+        Index(
+            "uq_option_list_organisation_key", "organisation_id", "key", unique=True,
+            postgresql_where=text("key IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -102,10 +114,17 @@ class OptionList(TenantMixin, PlatformBase):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     template_code: Mapped[str | None] = mapped_column(String(100))
+    # A well-known key (OPTION_LIST_KEYS) the screens find the list by; unique per organisation.
+    key: Mapped[str | None] = mapped_column(String(50))
 
 
 class OptionValue(TenantMixin, PlatformBase):
     __tablename__ = "option_value"
+    __table_args__ = (
+        CheckConstraint(
+            f"colour IS NULL OR colour ~ '{COLOUR_PATTERN}'", name="ck_option_value_colour"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     list_id: Mapped[uuid.UUID] = mapped_column(
@@ -114,6 +133,8 @@ class OptionValue(TenantMixin, PlatformBase):
     label: Mapped[str] = mapped_column(String(200), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Badge colour, "#RRGGBB".
+    colour: Mapped[str | None] = mapped_column(String(7))
 
 
 class Holiday(TenantMixin, PlatformBase):

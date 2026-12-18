@@ -1,5 +1,6 @@
 """Organisation structure services. Every mutation records an audit entry."""
 
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -10,6 +11,7 @@ from app.platform.audit.service import Actor, _current_organisation, record
 from app.platform.errors import Forbidden, InUseError, NotFound, ValidationFailed
 from app.platform.org.models import (
     BRANCH_KINDS,
+    COLOUR_PATTERN,
     ROLE_LEVELS,
     Branch,
     Department,
@@ -288,8 +290,21 @@ def create_option_list(
     return option_list
 
 
+# Passed as ``colour`` to leave an option value's colour as it is.
+KEEP = object()
+
+
+def _colour(value: str | None) -> str | None:
+    text_ = (value or "").strip()
+    if not text_:
+        return None
+    if not re.fullmatch(COLOUR_PATTERN, text_):
+        raise ValidationFailed({"colour": "Enter a colour such as #0066FF."})
+    return text_
+
+
 def add_option_value(
-    s: Session, list_id: uuid.UUID, *, actor: Actor, label: str
+    s: Session, list_id: uuid.UUID, *, actor: Actor, label: str, colour: str | None = None
 ) -> OptionValue:
     option_list = _get(s, OptionList, list_id)
     position = s.scalar(
@@ -298,23 +313,29 @@ def add_option_value(
     )
     value = OptionValue(
         organisation_id=option_list.organisation_id, list_id=option_list.id,
-        label=_name(label, "label"), position=position,
+        label=_name(label, "label"), position=position, colour=_colour(colour),
     )
     s.add(value)
     s.flush()
-    _audit(s, actor, "Option value", value.id, value.label, "Created",
-           [("List", None, option_list.name), ("Label", None, value.label)])
+    changes = [("List", None, option_list.name), ("Label", None, value.label)]
+    if value.colour:
+        changes.append(("Colour", None, value.colour))
+    _audit(s, actor, "Option value", value.id, value.label, "Created", changes)
     return value
 
 
 def update_option_value(
-    s: Session, value_id: uuid.UUID, *, actor: Actor, label: str, position: int
+    s: Session, value_id: uuid.UUID, *, actor: Actor, label: str, position: int,
+    colour=KEEP,
 ) -> OptionValue:
+    """``colour`` left as ``KEEP`` keeps the current colour; None clears it."""
     value = _get(s, OptionValue, value_id)
     if position < 0:
         raise ValidationFailed({"position": "Must not be negative"})
-    changes = _diff(value, {"label": _name(label, "label"), "position": position},
-                    {"label": "Label", "position": "Position"})
+    fields = {"label": _name(label, "label"), "position": position}
+    if colour is not KEEP:
+        fields["colour"] = _colour(colour)
+    changes = _diff(value, fields, {"label": "Label", "position": "Position", "colour": "Colour"})
     s.flush()
     if changes:
         _audit(s, actor, "Option value", value.id, value.label, "Changed", changes)

@@ -87,6 +87,7 @@ class OptionValueOut(_Out):
     label: str
     position: int
     archived_at: datetime | None
+    colour: str | None
 
 
 class OptionListOut(_Out):
@@ -94,6 +95,7 @@ class OptionListOut(_Out):
     name: str
     system: bool
     template_code: str | None
+    key: str | None
     values: list[OptionValueOut] = []
 
 
@@ -108,11 +110,15 @@ class OptionListRename(_In):
 
 class OptionValueIn(_In):
     label: str
+    # "#RRGGBB"; checked by the service so the error carries the platform message.
+    colour: str | None = None
 
 
 class OptionValueUpdate(_In):
     label: str
     position: int
+    # Omitted keeps the current colour; null clears it.
+    colour: str | None = None
 
 
 # --- people -----------------------------------------------------------------------------------
@@ -208,6 +214,21 @@ class StepOut(_Out):
     position: int
 
 
+class FieldOut(_Out):
+    id: uuid.UUID
+    key: str
+    label: str
+    type: str
+    required: bool
+    group: str
+    on_create: bool
+    option_list_id: uuid.UUID | None
+    key_date: bool
+    position: int
+    # Null for an item field; the step's id for a completion field of a step.
+    step_id: uuid.UUID | None
+
+
 class WorkflowOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -216,6 +237,7 @@ class WorkflowOut(BaseModel):
     published_at: datetime | None
     stages: list[StageOut]
     steps: list[StepOut]
+    fields: list[FieldOut]
 
 
 class StepAdd(_In):
@@ -274,6 +296,8 @@ class StepInstanceOut(BaseModel):
     values: dict
     escalation_level: int
     lock_version: int
+    waiting_party_label: str | None
+    waiting_expected_on: date | None
 
 
 class ItemOut(BaseModel):
@@ -320,6 +344,9 @@ class CompleteIn(_In):
     values: dict[str, Any] = {}
     done_on: date | None = None
     on_behalf_reason: str | None = None
+    # A value of the ``delay_reason`` list, and a free note; both go in the audit entry.
+    delay_reason_value_id: uuid.UUID | None = None
+    note: str | None = None
 
 
 class SkipIn(_In):
@@ -344,6 +371,10 @@ class SendBackIn(_In):
 class WaitingIn(_In):
     waiting: bool
     note: str | None = None
+    # Required when ``waiting`` is true (checked by the service): a value of the
+    # ``waiting_on`` list and a date no earlier than today in the organisation's time zone.
+    party_value_id: uuid.UUID | None = None
+    expected_on: date | None = None
 
 
 class OpenedOut(BaseModel):

@@ -21,7 +21,7 @@ from app.platform.items.manage import (
     set_waiting,
 )
 from app.platform.items.models import Item, StepInstance
-from app.platform.org.models import Department, Person
+from app.platform.org.models import Department, OptionList, OptionValue, Person
 from app.platform.templates import registry
 from app.platform.views.bottlenecks import bottlenecks
 from app.platform.views.items_list import list_items
@@ -52,6 +52,8 @@ departments:
     name: Office
     roles:
       - {{name: Boss, level: admin}}
+option_lists:
+  - {{name: Waiting on, key: waiting_on, values: [Supplier, Bank]}}
 fields:
   - {{key: due, label: Due, type: date, required: true, on_create: true, key_date: true}}
 stages:
@@ -134,6 +136,15 @@ def _done(db, person, item, key, now=NOW, **kw):
     )
     db.refresh(inst)
     return inst
+
+
+def _party(db, label="Supplier") -> dict:
+    """Arguments for starting to wait: a party from the waiting_on list, expected in a week."""
+    value = db.scalar(
+        select(OptionValue).join(OptionList, OptionList.id == OptionValue.list_id)
+        .where(OptionList.key == "waiting_on", OptionValue.label == label)
+    )
+    return {"party_value_id": value.id, "expected_on": date(2027, 1, 12)}
 
 
 def _audit(db, item, action):
@@ -292,16 +303,20 @@ def test_waiting_external_is_audited_and_reversible(db, item, people):
     other = people.olga if owner.id == people.omar.id else people.omar
     with pytest.raises(Forbidden):
         set_waiting(
-            db, actor_person=other, instance_id=a.id, waiting=True, note="supplier", now=NOW
+            db, actor_person=other, instance_id=a.id, waiting=True, note="supplier", now=NOW,
+            **_party(db),
         )
     set_waiting(
         db, actor_person=owner, instance_id=a.id, waiting=True, note="Waiting for supplier",
-        now=NOW,
+        now=NOW, **_party(db),
     )
     db.refresh(a)
     assert a.status == "waiting_external" and a.lock_version == 1
     with pytest.raises(Conflict):
-        set_waiting(db, actor_person=owner, instance_id=a.id, waiting=True, note="", now=NOW)
+        set_waiting(
+            db, actor_person=owner, instance_id=a.id, waiting=True, note="", now=NOW,
+            **_party(db),
+        )
     set_waiting(db, actor_person=people.head, instance_id=a.id, waiting=False, note="Reply in", now=NOW)
     db.refresh(a)
     assert a.status == "open" and a.lock_version == 2
@@ -310,7 +325,13 @@ def test_waiting_external_is_audited_and_reversible(db, item, people):
     [on] = _audit(db, item, "Waiting on external party")
     [off] = _audit(db, item, "No longer waiting")
     assert (on.reason, off.reason) == ("Waiting for supplier", "Reply in")
-    assert on.changes == [{"field": "Status", "before": "open", "after": "waiting_external"}]
+    assert on.changes == [
+        {"field": "Status", "before": "open", "after": "waiting_external"},
+        {"field": "Waiting on", "before": None, "after": "Supplier"},
+        {"field": "Expected on", "before": None, "after": "2027-01-12"},
+    ]
+    assert {"field": "Waiting on", "before": "Supplier", "after": None} in off.changes
+    assert (a.waiting_party_value_id, a.waiting_expected_on) == (None, None)
 
 
 # --- key dates --------------------------------------------------------------------------------
@@ -444,7 +465,8 @@ def test_waiting_pauses_the_clock(db, item, people):
     assert a.target_date == date(2027, 1, 6)
     owner = db.get(Person, a.owner_person_id)
     set_waiting(
-        db, actor_person=owner, instance_id=a.id, waiting=True, note="Supplier", now=NOW
+        db, actor_person=owner, instance_id=a.id, waiting=True, note="Supplier", now=NOW,
+        **_party(db),
     )
     db.refresh(a)
     assert a.waiting_since == TODAY
@@ -466,7 +488,10 @@ def test_waiting_pauses_the_clock(db, item, people):
 def test_resuming_the_same_day_keeps_the_target(db, item, people):
     a = _inst(db, item, "a")
     owner = db.get(Person, a.owner_person_id)
-    set_waiting(db, actor_person=owner, instance_id=a.id, waiting=True, note=None, now=NOW)
+    set_waiting(
+        db, actor_person=owner, instance_id=a.id, waiting=True, note=None, now=NOW,
+        **_party(db),
+    )
     set_waiting(db, actor_person=owner, instance_id=a.id, waiting=False, note=None, now=NOW)
     db.refresh(a)
     assert (a.target_date, a.waiting_since) == (date(2027, 1, 6), None)

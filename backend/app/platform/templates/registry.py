@@ -71,6 +71,9 @@ def _validate(t: TemplateDef) -> list[str]:
         if s.alternate_role and s.alternate_role not in roles:
             p.append(f"step '{s.key}': alternate role '{s.alternate_role}' is not in department '{s.department}'")
     lists = {o.name for o in t.option_lists}
+    keys = [o.key for o in t.option_lists if o.key]
+    for k in sorted({k for k in keys if keys.count(k) > 1}):
+        p.append(f"duplicate option list key '{k}'")
     all_fields = list(t.fields) + [f for s in t.steps for f in s.completion_fields]
     for f in all_fields:
         if f.type == "option" and f.option_list not in lists:

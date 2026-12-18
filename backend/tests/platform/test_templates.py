@@ -56,7 +56,18 @@ def test_starter_template_loads():
     assert approved.critical and approved.after == ["checked"]
     assert t.steps[3].automatic
     assert t.steps[0].after is None
-    assert len(t.option_lists) == 1
+    lists = {o.name: o for o in t.option_lists}
+    assert lists["Priorities"].key is None
+    assert [o.key for o in t.option_lists if o.key] == [
+        "item_status", "risk_level", "escalation_level", "urgency", "waiting_on", "delay_reason",
+    ]
+    assert [v.label for v in lists["Waiting on"].values] == [
+        "Supplier", "Bank", "Client", "Regulator", "Other",
+    ]
+    assert [v.label for v in lists["Delay reason"].values] == [
+        "Waiting on information", "Workload", "Waiting on approval", "Other",
+    ]
+    assert all(v.colour for o in t.option_lists if o.key for v in o.values)
     assert [f.label for f in t.fields if f.key_date] == ["Needed by"]
 
 
