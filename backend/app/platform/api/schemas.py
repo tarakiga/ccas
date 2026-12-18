@@ -466,6 +466,92 @@ class OnTimeOut(_Out):
     by_item: float | None
 
 
+class InsightsStatsOut(BaseModel):
+    on_time_by_step: float | None
+    on_time_by_item: float | None
+    goal_percent: int
+    avg_delay_days: float | None
+    overdue_steps: int
+    overdue_items: int
+    with_management: int
+    open_steps: int
+    open_items: int
+    due_within_2_days: int
+    waiting_external_steps: int
+    waiting_external_days: int
+
+
+class StageLoadOut(BaseModel):
+    key: str
+    name: str
+    waiting: int
+    overdue: int
+    department_names: list[str]
+
+
+class DepartmentInsightOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    open: int
+    overdue: int
+    on_time_percent: float | None
+    avg_delay_days: float | None
+
+
+class SlowStepOut(BaseModel):
+    step_id: uuid.UUID
+    key: str
+    name: str
+    critical: bool
+    department_name: str
+    role_name: str
+    target_days: int
+    avg_overrun_days: float
+    waiting: int
+    overdue: int
+
+
+class OverdueStepOut(BaseModel):
+    instance_id: uuid.UUID
+    item_id: uuid.UUID
+    item_reference: str
+    item_values: dict
+    step_name: str
+    department_id: uuid.UUID
+    department_name: str
+    owner_person_id: uuid.UUID | None
+    owner_name: str | None
+    owner_source: str
+    branch_id: uuid.UUID
+    overdue_days: int
+    level: int
+    waiting_cap_passed: bool
+
+
+class HoldUpOut(BaseModel):
+    step_name: str
+    department_name: str
+    count: int
+
+
+class BranchInsightOut(BaseModel):
+    branch_id: uuid.UUID
+    open_items: int
+    overdue_steps: int
+    on_time_percent: float | None
+    avg_delay_days: float | None
+    biggest_hold_up: HoldUpOut | None
+
+
+class InsightsOut(_Out):
+    stats: InsightsStatsOut
+    stages: list[StageLoadOut]
+    departments: list[DepartmentInsightOut]
+    slowest_steps: list[SlowStepOut]
+    overdue: list[OverdueStepOut]
+    branches: list[BranchInsightOut]
+
+
 class AlertOut(_Out):
     id: uuid.UUID
     instance_id: uuid.UUID

@@ -21,21 +21,52 @@ def _percent(part: int, whole: int) -> float | None:
     return round(100 * part / whole, 1) if whole else None
 
 
-def on_time(
-    s: Session, *, workspace_id: uuid.UUID, branch_id: uuid.UUID | None = None, since: date
-) -> OnTime:
-    """Counted steps are completed (not skipped), non-automatic, with a target date."""
-    counted = (
+def counted_steps() -> tuple:
+    """The steps on-time rates count: completed (not skipped), non-automatic, with a
+    target date. Needs ``Step`` joined to ``StepInstance``."""
+    return (
         StepInstance.status == "done",
         StepInstance.owner_source != "automatic",
         Step.automatic.is_(False),
         StepInstance.target_date.is_not(None),
         StepInstance.done_on.is_not(None),
     )
+
+
+def done_on_time():
+    """A counted step finished on or before its target date."""
+    return StepInstance.done_on <= StepInstance.target_date
+
+
+def on_time_percent_by(
+    s: Session, group, *, workspace_id: uuid.UUID, branch_id: uuid.UUID | None = None,
+    since: date,
+) -> dict:
+    """On-time rate of counted steps per value of ``group`` (a column of ``Item`` or
+    ``Step``), with the same rule as ``on_time``; one grouped query."""
+    conditions = [Item.workspace_id == workspace_id, StepInstance.done_on >= since]
+    if branch_id is not None:
+        conditions.append(Item.branch_id == branch_id)
+    rows = s.execute(
+        select(group, func.count(), func.count().filter(done_on_time()))
+        .select_from(StepInstance)
+        .join(Item, Item.id == StepInstance.item_id)
+        .join(Step, Step.id == StepInstance.step_id)
+        .where(*conditions, *counted_steps())
+        .group_by(group)
+    ).all()
+    return {key: _percent(ok, done) for key, done, ok in rows}
+
+
+def on_time(
+    s: Session, *, workspace_id: uuid.UUID, branch_id: uuid.UUID | None = None, since: date
+) -> OnTime:
+    """Counted steps are completed (not skipped), non-automatic, with a target date."""
+    counted = counted_steps()
     conditions = [Item.workspace_id == workspace_id]
     if branch_id is not None:
         conditions.append(Item.branch_id == branch_id)
-    is_on_time = StepInstance.done_on <= StepInstance.target_date
+    is_on_time = done_on_time()
 
     step_rows = s.execute(
         select(

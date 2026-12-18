@@ -1,4 +1,4 @@
-"""Read models: my work, bottlenecks and on-time performance."""
+"""Read models: my work, bottlenecks, insights and on-time performance."""
 
 import uuid
 from datetime import date, datetime, timezone
@@ -14,6 +14,7 @@ from app.platform.calendar import calendar_for, local_date
 from app.platform.org.models import Person
 from app.platform.views.bottlenecks import bottlenecks
 from app.platform.views.common import workspace_and_calendar
+from app.platform.views.insights import insights
 from app.platform.views.metrics import on_time
 from app.platform.views.my_work import unowned_work, work_list
 
@@ -63,3 +64,13 @@ def get_on_time(
 ):
     workspace_and_calendar(s, workspace_id)  # 404 for a workspace of another organisation
     return on_time(s, workspace_id=workspace_id, branch_id=branch_id, since=since)
+
+
+@router.get("/workspaces/{workspace_id}/insights", response_model=sc.InsightsOut, tags=TAGS)
+def get_insights(
+    workspace_id: uuid.UUID, branch_id: uuid.UUID | None = None,
+    person: Person = Depends(current_person), s: Session = Depends(tenant_session),
+):
+    """Everything the Bottlenecks screen shows; open to every level. ``branches`` is
+    filled only without ``branch_id`` and when the workspace uses two or more branches."""
+    return insights(s, workspace_id=workspace_id, branch_id=branch_id, today=_today(s, person))
