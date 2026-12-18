@@ -4,7 +4,9 @@
  */
 import { apiFetch } from '../api/client'
 import type { DevTokenOut } from '../api/types'
-import { safeReturnTo, type AuthClient } from './index'
+import { assignLocation } from '../navigation'
+import type { AuthClient } from './index'
+import { safeReturnTo } from './returnTo'
 
 export const DEV_TOKEN_KEY = 'platform.devToken'
 
@@ -21,7 +23,7 @@ export function createDevAuth(): AuthClient {
   return {
     async signIn(o) {
       const returnTo = o?.returnTo
-      window.location.assign(returnTo ? `/sign-in?returnTo=${encodeURIComponent(returnTo)}` : '/sign-in')
+      assignLocation(returnTo ? `/sign-in?returnTo=${encodeURIComponent(returnTo)}` : '/sign-in')
     },
     async handleCallback() {
       const params = new URLSearchParams(window.location.search)
@@ -29,7 +31,7 @@ export function createDevAuth(): AuthClient {
     },
     async signOut() {
       storage()?.removeItem(DEV_TOKEN_KEY)
-      window.location.assign('/sign-in')
+      assignLocation('/sign-in')
     },
     async getToken() {
       return storage()?.getItem(DEV_TOKEN_KEY) ?? null

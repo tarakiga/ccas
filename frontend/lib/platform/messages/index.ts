@@ -6,6 +6,7 @@
  * to `mergeCatalogues(...)` below. Duplicate keys are an error.
  */
 import common from './en/common'
+import signIn from './en/sign-in'
 
 export type Catalogue = Record<string, string>
 export type MessageVars = Record<string, string | number>
@@ -21,7 +22,7 @@ export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
   return out
 }
 
-const catalogue: Catalogue = mergeCatalogues(common)
+const catalogue: Catalogue = mergeCatalogues(common, signIn)
 
 const plurals = new Intl.PluralRules('en')
 

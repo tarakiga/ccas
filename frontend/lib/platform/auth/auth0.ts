@@ -3,7 +3,8 @@
  * organisation's identity-provider organisation; staff sign-in omits it.
  */
 import { Auth0Client } from '@auth0/auth0-spa-js'
-import { safeReturnTo, type AuthClient, type AuthConfig } from './index'
+import type { AuthClient, AuthConfig } from './index'
+import { safeReturnTo } from './returnTo'
 
 type AppState = { returnTo?: string }
 

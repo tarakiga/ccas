@@ -1,0 +1,110 @@
+/**
+ * What a person may do, by the same rules the API uses. The frontend only hides
+ * actions with these; the API stays the authority and its 403/409/422 replies
+ * are shown in place.
+ */
+import type { Department, Me, Step, StepInstance } from './api/types'
+
+export type Level = '1' | '2' | '3' | 'admin' | 'auditor'
+
+export const LEVELS: readonly Level[] = ['1', '2', '3', 'admin', 'auditor']
+
+export function isLevel(value: unknown): value is Level {
+  return typeof value === 'string' && (LEVELS as readonly string[]).includes(value)
+}
+
+export type Action = 'createItem' | 'editItem' | 'acknowledge' | 'remind' | 'admin' | 'audit' | 'allWork'
+
+const ALLOWED: Record<Action, readonly Level[]> = {
+  createItem: ['2', '3', 'admin'],
+  editItem: ['2', '3', 'admin'],
+  acknowledge: ['2', '3', 'admin'],
+  remind: ['2', '3', 'admin'],
+  admin: ['admin'],
+  audit: ['admin', 'auditor'],
+  allWork: ['3', 'admin', 'auditor'],
+}
+
+export function can(level: Level, action: Action): boolean {
+  return ALLOWED[action].includes(level)
+}
+
+export interface StepActionContext {
+  me: Me
+  level: Level
+  instance: StepInstance
+  step: Step
+  departments: Department[]
+  /**
+   * The item's branch. A role holder tied to another branch does not hold the
+   * step's role for this item (the API checks this). When left out, the
+   * branch is not checked and the API decides.
+   */
+  itemBranchId?: string | null
+}
+
+export interface StepActions {
+  complete: 'own' | 'on_behalf' | null
+  skip: boolean
+  waiting: boolean
+  sendBack: boolean
+  reassign: boolean
+  reopen: boolean
+}
+
+const ACTIVE = new Set(['open', 'waiting_external'])
+const FINISHED = new Set(['done', 'skipped'])
+
+/**
+ * Mirrors `backend/app/platform/items/complete.py` and `manage.py`:
+ *
+ * - Every step route needs level 1 or above, so an auditor gets nothing, and so
+ *   does a deactivated person.
+ * - Complete (and skip, for an optional step) needs an open step that no
+ *   module completes. `own` for the current owner, a holder of the owner or
+ *   alternate role (at the item's branch or all branches) or the department
+ *   head; `on_behalf` for an admin who is none of those.
+ * - Reassign and send back need a step in progress (open or waiting); reopen
+ *   needs a finished step that is not automatic. All three are for the
+ *   department head or an admin.
+ * - Waiting (start or resume) needs a step in progress and is for the current
+ *   owner, the department head or an admin.
+ */
+export function stepActions(ctx: StepActionContext): StepActions {
+  const { me, level, instance, step, departments, itemBranchId } = ctx
+  const none: StepActions = {
+    complete: null,
+    skip: false,
+    waiting: false,
+    sendBack: false,
+    reassign: false,
+    reopen: false,
+  }
+  if (me.status !== 'active' || level === 'auditor' || !isLevel(level)) return none
+
+  const isOwner = instance.owner_person_id !== null && instance.owner_person_id === me.id
+  const atBranch = itemBranchId === undefined || me.branch_id === null || me.branch_id === itemBranchId
+  const holdsRole =
+    atBranch && (me.role_id === step.owner_role_id || (step.alternate_role_id !== null && me.role_id === step.alternate_role_id))
+  const isHead = departments.some((d) => d.id === step.department_id && d.head_person_id === me.id)
+  const isAdmin = level === 'admin'
+  const manages = isHead || isAdmin
+
+  const active = ACTIVE.has(instance.status)
+  const finished = FINISHED.has(instance.status)
+
+  let complete: StepActions['complete'] = null
+  if (instance.status === 'open' && step.kit === null) {
+    if (isOwner || holdsRole || isHead) complete = 'own'
+    else if (isAdmin) complete = 'on_behalf'
+  }
+
+  return {
+    complete,
+    skip: complete !== null && step.optional,
+    waiting: active && (isOwner || manages),
+    sendBack: active && manages,
+    reassign: active && manages,
+    reopen: finished && manages && !(step.automatic && step.kit === null),
+  }
+}

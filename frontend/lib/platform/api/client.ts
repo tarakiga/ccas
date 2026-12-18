@@ -2,7 +2,9 @@
  * The platform API client. Every call goes to `/api/v2` on the same origin (in
  * development `next.config.mjs` rewrites it to the API server).
  */
-import { getAuth } from '../auth'
+import { getAuth, isAuthConfigured } from '../auth'
+import { clearSignInAttempt, recentSignInAttempt, recordSignInAttempt, SIGN_IN_FAILED_PATH } from '../auth/attempt'
+import { assignLocation } from '../navigation'
 import type { FieldErrors } from './types'
 
 const API_BASE = '/api/v2'
@@ -96,12 +98,23 @@ async function readBody(res: Response): Promise<unknown> {
 
 let signInStarted = false
 
-/** Start sign-in once per page load, and never from the sign-in pages themselves (no loops). */
+/**
+ * Start sign-in once per page load, never from the sign-in pages themselves,
+ * and never before auth knows the organisation. If a sign-in was started less
+ * than a minute ago and the API still answers 401, going round again would
+ * loop: show the sign-in page with an error instead.
+ */
 function startSignIn(): void {
   if (signInStarted || typeof window === 'undefined') return
   const { pathname, search } = window.location
   if (pathname === '/sign-in' || pathname.startsWith('/sign-in/')) return
+  if (!isAuthConfigured()) return
   signInStarted = true
+  if (recentSignInAttempt()) {
+    assignLocation(SIGN_IN_FAILED_PATH)
+    return
+  }
+  recordSignInAttempt()
   getAuth()
     .signIn({ returnTo: pathname + search })
     .catch(() => undefined)
@@ -126,7 +139,10 @@ export async function apiFetch<T>(path: string, opts: ApiFetchOptions = {}): Pro
     credentials: 'same-origin',
   })
   const data = await readBody(res)
-  if (res.ok) return data as T
+  if (res.ok) {
+    if (token) clearSignInAttempt()
+    return data as T
+  }
   if (res.status === 401) startSignIn()
   throw new ApiError(res.status, data)
 }

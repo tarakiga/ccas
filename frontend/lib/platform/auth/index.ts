@@ -19,28 +19,44 @@ export interface AuthConfig {
   staff: boolean
 }
 
-/** Where to go after sign-in when nothing else is asked for. */
-export const DEFAULT_RETURN_TO = '/insights/bottlenecks'
+export { DEFAULT_RETURN_TO, safeReturnTo } from './returnTo'
 
-/** Only same-origin paths are followed after sign-in. */
-export function safeReturnTo(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
-    return DEFAULT_RETURN_TO
+/** `signIn` was called before `configureAuth` (Auth0 needs the organisation first). */
+export class AuthNotConfiguredError extends Error {
+  constructor() {
+    super('Sign-in started before the organisation was known')
+    this.name = 'AuthNotConfiguredError'
   }
-  return value
 }
 
 let config: AuthConfig = { organizationId: null, staff: false }
+let configured = false
 let client: AuthClient | null = null
 
+/** Called by SessionProvider once the public organisation is known, before any sign-in. */
 export function configureAuth(o: AuthConfig): void {
   config = { organizationId: o.organizationId, staff: o.staff }
+  configured = true
   client = null
 }
 
-export function getAuth(): AuthClient {
-  if (!client) {
-    client = process.env.NEXT_PUBLIC_AUTH_MODE === 'dev' ? createDevAuth() : createAuth0Auth(config)
+export function isAuthConfigured(): boolean {
+  return configured
+}
+
+function createClient(): AuthClient {
+  const inner = process.env.NEXT_PUBLIC_AUTH_MODE === 'dev' ? createDevAuth() : createAuth0Auth(config)
+  return {
+    ...inner,
+    // Refuse rather than sign in to the wrong (or no) identity-provider organisation.
+    async signIn(o) {
+      if (!configured) throw new AuthNotConfiguredError()
+      return inner.signIn(o)
+    },
   }
+}
+
+export function getAuth(): AuthClient {
+  if (!client) client = createClient()
   return client
 }

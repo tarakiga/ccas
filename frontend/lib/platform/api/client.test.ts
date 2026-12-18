@@ -14,7 +14,14 @@ const auth: jest.Mocked<AuthClient> = {
   getToken: jest.fn(async () => 'tok-123'),
 }
 
-jest.mock('../auth', () => ({ getAuth: () => auth }))
+let configured = true
+jest.mock('../auth', () => ({ getAuth: () => auth, isAuthConfigured: () => configured }))
+
+const assignLocation = jest.fn()
+jest.mock('../navigation', () => ({
+  assignLocation: (url: string) => assignLocation(url),
+  replaceLocation: jest.fn(),
+}))
 
 let fetchMock: jest.Mock
 let client: typeof import('./client')
@@ -23,6 +30,8 @@ beforeEach(async () => {
   jest.resetModules()
   jest.clearAllMocks()
   auth.getToken.mockImplementation(async () => 'tok-123')
+  configured = true
+  window.sessionStorage.clear()
   delete process.env.NEXT_PUBLIC_AUTH_MODE
   fetchMock = jest.fn()
   global.fetch = fetchMock as unknown as typeof fetch
@@ -146,4 +155,65 @@ test('apiFetch resolves undefined on 204', async () => {
 test('apiFetch resolves undefined on 202 with an empty body', async () => {
   fetchMock.mockResolvedValue(reply(202))
   await expect(client.apiFetch('/me/password-reset', { method: 'POST' })).resolves.toBeUndefined()
+})
+
+const ATTEMPT_KEY = 'platform.signInAttempt'
+
+test('a 401 records when sign-in was started', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+  fetchMock.mockResolvedValue(reply(401, { detail: 'Invalid token' }))
+  await client.apiFetch('/me').catch(() => undefined)
+  expect(auth.signIn).toHaveBeenCalledTimes(1)
+  expect(window.sessionStorage.getItem(ATTEMPT_KEY)).toBe('1000000')
+  jest.restoreAllMocks()
+})
+
+test('a 401 within 60 seconds of the last sign-in goes to the sign-in error, not round again', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+  window.sessionStorage.setItem(ATTEMPT_KEY, String(1_000_000 - 59_000))
+  fetchMock.mockResolvedValue(reply(401, { detail: 'Invalid token' }))
+  const err = await client.apiFetch('/me').catch((e) => e)
+  expect(err.status).toBe(401)
+  expect(auth.signIn).not.toHaveBeenCalled()
+  expect(assignLocation).toHaveBeenCalledWith('/sign-in?error=signin_failed')
+
+  // Only once per page load.
+  await client.apiFetch('/me').catch(() => undefined)
+  expect(assignLocation).toHaveBeenCalledTimes(1)
+  jest.restoreAllMocks()
+})
+
+test('a 401 more than 60 seconds after the last sign-in starts sign-in again', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+  window.sessionStorage.setItem(ATTEMPT_KEY, String(1_000_000 - 61_000))
+  fetchMock.mockResolvedValue(reply(401, { detail: 'Invalid token' }))
+  await client.apiFetch('/me').catch(() => undefined)
+  expect(auth.signIn).toHaveBeenCalledTimes(1)
+  expect(assignLocation).not.toHaveBeenCalled()
+  jest.restoreAllMocks()
+})
+
+test('a successful signed-in call clears the sign-in marker', async () => {
+  window.sessionStorage.setItem(ATTEMPT_KEY, '123')
+  auth.getToken.mockImplementation(async () => null)
+  fetchMock.mockResolvedValue(reply(200, {}))
+  await client.apiFetch('/public/organisation')
+  expect(window.sessionStorage.getItem(ATTEMPT_KEY)).toBe('123')
+
+  auth.getToken.mockImplementation(async () => 'tok-123')
+  await client.apiFetch('/me')
+  expect(window.sessionStorage.getItem(ATTEMPT_KEY)).toBeNull()
+})
+
+test('a 401 before auth is configured does not start sign-in', async () => {
+  configured = false
+  fetchMock.mockResolvedValue(reply(401, { detail: 'Invalid token' }))
+  await client.apiFetch('/me').catch(() => undefined)
+  expect(auth.signIn).not.toHaveBeenCalled()
+  expect(window.sessionStorage.getItem(ATTEMPT_KEY)).toBeNull()
+
+  // Once configured, the next 401 still starts it.
+  configured = true
+  await client.apiFetch('/me').catch(() => undefined)
+  expect(auth.signIn).toHaveBeenCalledTimes(1)
 })

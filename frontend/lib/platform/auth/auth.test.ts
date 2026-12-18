@@ -39,6 +39,47 @@ test('safeReturnTo only follows same-origin paths', async () => {
   expect(auth.safeReturnTo(null)).toBe(auth.DEFAULT_RETURN_TO)
 })
 
+test('safeReturnTo rejects control characters and anything off this origin', async () => {
+  const { auth } = await load(undefined)
+  expect(auth.safeReturnTo('/\t/evil.example')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/\n/evil.example')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/items\r\nX: y')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/\u0000x')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/\u007fx')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('//evil.example')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/\\evil.example')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('https://evil.example')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('javascript:alert(1)')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('items')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('')).toBe(auth.DEFAULT_RETURN_TO)
+  expect(auth.safeReturnTo('/items/42?q=late&branch=b1#steps')).toBe('/items/42?q=late&branch=b1#steps')
+})
+
+test('signIn refuses until configureAuth has been called', async () => {
+  const { auth } = await load(undefined)
+  expect(auth.isAuthConfigured()).toBe(false)
+  await expect(auth.getAuth().signIn({ returnTo: '/work' })).rejects.toThrow(auth.AuthNotConfiguredError)
+  expect(auth0Constructor).not.toHaveBeenCalled()
+
+  auth.configureAuth({ organizationId: 'org_123', staff: false })
+  expect(auth.isAuthConfigured()).toBe(true)
+  const loginWithRedirect = jest.fn(async () => undefined)
+  const { Auth0Client } = jest.requireMock('@auth0/auth0-spa-js') as { Auth0Client: jest.Mock }
+  Auth0Client.mockImplementationOnce((options: unknown) => {
+    auth0Constructor(options)
+    return { getTokenSilently, loginWithRedirect }
+  })
+  await auth.getAuth().signIn({ returnTo: '/work' })
+  expect(loginWithRedirect).toHaveBeenCalledWith({ appState: { returnTo: '/work' } })
+  const options = auth0Constructor.mock.calls[0][0] as { authorizationParams: Record<string, unknown> }
+  expect(options.authorizationParams.organization).toBe('org_123')
+})
+
+test('dev signIn also waits for configureAuth', async () => {
+  const { auth } = await load('dev')
+  await expect(auth.getAuth().signIn()).rejects.toThrow(auth.AuthNotConfiguredError)
+})
+
 test('dev mode keeps the token in sessionStorage and devSignIn stores it', async () => {
   const { auth, dev } = await load('dev')
   global.fetch = jest.fn(async () => ({
