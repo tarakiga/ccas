@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart3, ChevronRight, CircleHelp, Clock, ListChecks, Package, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { apiFetch } from '@/lib/platform/api/client'
+import { getInsights, insightsKey } from '@/lib/platform/api/endpoints/insights'
 import { t } from '@/lib/platform/messages'
 import { can, type Level } from '@/lib/platform/permissions'
 import { useSession } from '@/lib/platform/session/useSession'
@@ -45,8 +45,8 @@ function isCurrent(pathname: string | null, prefix: string): boolean {
 /** `GET /workspaces/{id}/insights`; the same query key as the Insights pages, so they share one request. */
 function useOverdueSteps(workspaceId: string, branchId: string | null): number | null {
   const query = useQuery({
-    queryKey: ['ws', workspaceId, 'insights', branchId],
-    queryFn: () => apiFetch<unknown>(`/workspaces/${workspaceId}/insights`, { query: { branch_id: branchId } }),
+    queryKey: insightsKey(workspaceId, branchId),
+    queryFn: () => getInsights(workspaceId, branchId),
     select: (data) => {
       const n = (data as { stats?: { overdue_steps?: unknown } } | null)?.stats?.overdue_steps
       return typeof n === 'number' ? n : null

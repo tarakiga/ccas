@@ -7,6 +7,7 @@
  */
 import common from './en/common'
 import forms from './en/forms'
+import insights from './en/insights'
 import signIn from './en/sign-in'
 import shell from './en/shell'
 import ui from './en/ui'
@@ -25,7 +26,7 @@ export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
   return out
 }
 
-const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms)
+const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights)
 
 const plurals = new Intl.PluralRules('en')
 
