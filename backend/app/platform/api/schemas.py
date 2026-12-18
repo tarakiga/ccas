@@ -552,6 +552,96 @@ class InsightsOut(_Out):
     branches: list[BranchInsightOut]
 
 
+class MetricsOnTimeOut(BaseModel):
+    by_step: float | None
+    by_item: float | None
+    steps_on_time: int
+    steps_measured: int
+    items_measured: int
+    automatic_steps: int
+    skipped: int
+    goal_percent: int
+
+
+class MetricsDeadlineOut(BaseModel):
+    days: int
+    cost_per_day: float | None
+    open_past: int
+    open_total: int
+    days_past_total: int
+    cost_so_far: float | None
+    reaching_in_3_days: int
+
+
+class DepartmentCountOut(BaseModel):
+    department_name: str
+    count: int
+
+
+class KeyDateChangesOut(BaseModel):
+    by_department: list[DepartmentCountOut]
+    total: int
+    unlocked: int
+    items_at_limit: int
+
+
+class WaitingReasonOut(BaseModel):
+    label: str
+    days: int
+
+
+class MetricsWaitingOut(BaseModel):
+    by_reason: list[WaitingReasonOut]
+    open_waiting_steps: int
+    waiting_days_total: int
+    passed_cap: int
+
+
+class ReworkOut(BaseModel):
+    sent_back_or_reopened: int
+    reassigned: int
+    on_behalf: int
+    backdated: int
+
+
+class WeekPointOut(BaseModel):
+    week_start: date
+    avg_cycle_days: float | None
+    on_time_by_step: float | None
+
+
+class StatusCountsOut(BaseModel):
+    in_progress: int
+    at_risk: int
+    delayed: int
+    completed: int
+
+
+class DepartmentDelayOut(BaseModel):
+    department_name: str
+    days: float
+
+
+class PeriodSummaryOut(BaseModel):
+    completed_items: int
+    avg_cycle_days: float | None
+    est_cost_of_delay: float | None
+    late_days: int
+    cost_per_day_late: float | None
+
+
+class MetricsOut(_Out):
+    on_time: MetricsOnTimeOut
+    deadline: MetricsDeadlineOut | None
+    key_date_changes: KeyDateChangesOut
+    waiting: MetricsWaitingOut
+    rework: ReworkOut
+    weekly: list[WeekPointOut]
+    status_counts: StatusCountsOut
+    avg_delay_by_department: list[DepartmentDelayOut]
+    summary: PeriodSummaryOut
+
+
 class AlertOut(_Out):
     id: uuid.UUID
     instance_id: uuid.UUID

@@ -2,16 +2,24 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Generic, TypeVar
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.platform.audit.models import AuditEntry
 from app.platform.calendar import WorkCalendar, add_days, calendar_for, days_between
 from app.platform.errors import NotFound
-from app.platform.items.models import SENT_BACK_ACTION, SENT_BACK_FIELD, STEP_REOPENED_ACTION
+from app.platform.items.models import (
+    SENT_BACK_ACTION,
+    SENT_BACK_FIELD,
+    STEP_REOPENED_ACTION,
+    Item,
+    StepInstance,
+)
+from app.platform.org.models import Department, Person
+from app.platform.workflow.models import Stage, Step
 from app.platform.workspaces.models import Workspace
 
 T = TypeVar("T")
@@ -91,3 +99,57 @@ def workspace_and_calendar(
     if workspace is None:
         raise NotFound("workspace not found")
     return workspace, calendar_for(s, workspace.organisation_id)
+
+
+def waited_past(cal: WorkCalendar, workspace: Workspace, today: date, cap: int) -> date:
+    """The latest ``waiting_since`` with more than ``cap`` counted days waited by ``today``."""
+    mode = workspace.on_time["mode"]
+    day = add_days(cal, today, -(cap + 1), mode)
+    while days_between(cal, day, today, mode) <= cap:
+        day = add_days(cal, day, -1, mode)
+    while days_between(cal, day + timedelta(days=1), today, mode) > cap:
+        day += timedelta(days=1)
+    return day
+
+
+def overdue_rows(s, workspace, cal, today, active, cutoff, *, waited_past, cap) -> list[dict]:
+    """Open steps past their target, and waiting steps that have passed the waiting cap
+    (overdue by the days waited beyond it). Most overdue first."""
+    owner = aliased(Person)
+    mode = workspace.on_time["mode"]
+    rows = s.execute(
+        select(StepInstance, Item, Step, Stage.key, Department.name, owner.full_name)
+        .join(Item, Item.id == StepInstance.item_id)
+        .join(Step, Step.id == StepInstance.step_id)
+        .join(Stage, Stage.id == Step.stage_id)
+        .join(Department, Department.id == Step.department_id)
+        .outerjoin(owner, owner.id == StepInstance.owner_person_id)
+        .where(
+            *active,
+            or_(
+                (StepInstance.status == "open") & (StepInstance.target_date < cutoff),
+                (StepInstance.status == "waiting_external")
+                & (StepInstance.waiting_since <= waited_past),
+            ),
+        )
+        .order_by(Item.reference, Step.position, Step.key)
+    ).all()
+    result = []
+    for inst, item, step, stage_key, dept_name, owner_name in rows:
+        capped = inst.status == "waiting_external"
+        days = (
+            days_between(cal, inst.waiting_since, today, mode) - cap
+            if capped else overdue_days(cal, workspace, inst.target_date, today)
+        )
+        result.append({
+            "instance_id": inst.id, "item_id": item.id, "item_reference": item.reference,
+            "item_values": item.values, "step_name": step.name,
+            "department_id": step.department_id, "department_name": dept_name,
+            "owner_person_id": inst.owner_person_id, "owner_name": owner_name,
+            "owner_source": inst.owner_source, "branch_id": item.branch_id,
+            "overdue_days": days, "level": inst.escalation_level, "waiting_cap_passed": capped,
+            "step_key": step.key, "stage_key": stage_key,
+        })
+    # Stable: ties keep the reference and workflow order.
+    result.sort(key=lambda r: -r["overdue_days"])
+    return result

@@ -1,9 +1,9 @@
-"""Read models: my work, bottlenecks, insights and on-time performance."""
+"""Read models: my work, bottlenecks, insights, on-time performance and metrics."""
 
 import uuid
 from datetime import date, datetime, timezone
 
-from fastapi import Depends
+from fastapi import Depends, Query
 from sqlalchemy.orm import Session
 
 from app.platform.api import schemas as sc
@@ -15,7 +15,7 @@ from app.platform.org.models import Person
 from app.platform.views.bottlenecks import bottlenecks
 from app.platform.views.common import workspace_and_calendar
 from app.platform.views.insights import insights
-from app.platform.views.metrics import on_time
+from app.platform.views.metrics import metrics, on_time
 from app.platform.views.my_work import unowned_work, work_list
 
 router = platform_api_router()
@@ -74,3 +74,19 @@ def get_insights(
     """Everything the Bottlenecks screen shows; open to every level. ``branches`` is
     filled only without ``branch_id`` and when the workspace uses two or more branches."""
     return insights(s, workspace_id=workspace_id, branch_id=branch_id, today=_today(s, person))
+
+
+@router.get("/workspaces/{workspace_id}/metrics", response_model=sc.MetricsOut, tags=TAGS)
+def get_metrics(
+    workspace_id: uuid.UUID,
+    period_from: date | None = Query(None, alias="from"),
+    period_to: date | None = Query(None, alias="to"),
+    branch_id: uuid.UUID | None = None,
+    person: Person = Depends(current_person), s: Session = Depends(tenant_session),
+):
+    """Metrics and the period summary; open to every level. The period defaults to the
+    56 days ending today in the organisation's time zone."""
+    return metrics(
+        s, workspace_id=workspace_id, today=_today(s, person), period_from=period_from,
+        period_to=period_to, branch_id=branch_id,
+    )
