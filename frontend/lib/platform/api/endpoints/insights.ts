@@ -2,7 +2,7 @@
  * The Bottlenecks read model, `GET /workspaces/{id}/insights` (`InsightsOut`).
  * The sidebar's overdue badge reads the same query, so both share one request.
  */
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { apiFetch } from '../client'
 import type { ItemPage } from './items'
 
@@ -103,6 +103,107 @@ export function useInsights(workspaceId: string, branchId: string | null) {
   return useQuery({
     queryKey: insightsKey(workspaceId, branchId),
     queryFn: () => getInsights(workspaceId, branchId),
+  })
+}
+
+// --- Metrics, `GET /workspaces/{id}/metrics` (`MetricsOut`) -------------------------------
+
+export interface MetricsOnTime {
+  by_step: number | null
+  by_item: number | null
+  steps_on_time: number
+  steps_measured: number
+  items_measured: number
+  automatic_steps: number
+  skipped: number
+  goal_percent: number
+}
+
+export interface MetricsDeadline {
+  /** Calendar days after the key date. */
+  days: number
+  cost_per_day: number | null
+  open_past: number
+  open_total: number
+  days_past_total: number
+  cost_so_far: number | null
+  reaching_in_3_days: number
+}
+
+export interface KeyDateChanges {
+  by_department: { department_name: string; count: number }[]
+  total: number
+  unlocked: number
+  items_at_limit: number
+}
+
+export interface MetricsWaiting {
+  by_reason: { label: string; days: number }[]
+  open_waiting_steps: number
+  waiting_days_total: number
+  passed_cap: number
+}
+
+export interface Rework {
+  sent_back_or_reopened: number
+  reassigned: number
+  on_behalf: number
+  backdated: number
+}
+
+export interface WeekPoint {
+  week_start: string
+  avg_cycle_days: number | null
+  on_time_by_step: number | null
+}
+
+export interface StatusCounts {
+  in_progress: number
+  at_risk: number
+  delayed: number
+  completed: number
+}
+
+export interface PeriodSummary {
+  completed_items: number
+  avg_cycle_days: number | null
+  /** Null until a cost per day late is set: never read it as zero. */
+  est_cost_of_delay: number | null
+  late_days: number
+  cost_per_day_late: number | null
+}
+
+export interface Metrics {
+  on_time: MetricsOnTime
+  deadline: MetricsDeadline | null
+  key_date_changes: KeyDateChanges
+  waiting: MetricsWaiting
+  rework: Rework
+  /** Always eight weeks, Monday to Sunday, ending with the week of `to`. */
+  weekly: WeekPoint[]
+  status_counts: StatusCounts
+  avg_delay_by_department: { department_name: string; days: number }[]
+  summary: PeriodSummary
+}
+
+export interface MetricsFilter {
+  from: string
+  to: string
+  branchId: string | null
+}
+
+export const metricsKey = (workspaceId: string, { from, to, branchId }: MetricsFilter) =>
+  ['ws', workspaceId, 'metrics', from, to, branchId] as const
+
+export const getMetrics = (workspaceId: string, { from, to, branchId }: MetricsFilter) =>
+  apiFetch<Metrics>(`/workspaces/${workspaceId}/metrics`, { query: { from, to, branch_id: branchId } })
+
+/** Keeps the last numbers on screen while a new period or branch loads. */
+export function useMetrics(workspaceId: string, filter: MetricsFilter) {
+  return useQuery({
+    queryKey: metricsKey(workspaceId, filter),
+    queryFn: () => getMetrics(workspaceId, filter),
+    placeholderData: keepPreviousData,
   })
 }
 
