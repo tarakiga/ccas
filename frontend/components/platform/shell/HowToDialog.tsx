@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { X } from 'lucide-react'
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { t } from '@/lib/platform/messages'
 import { can, type Level } from '@/lib/platform/permissions'
 import { useSession } from '@/lib/platform/session/useSession'
@@ -29,8 +30,10 @@ export function guidesFor(level: Level, itemOne: string, itemLabel: string): Gui
     href,
   })
   const out = [guide('insights', '/insights/bottlenecks'), guide('work', '/work')]
-  // Level 2 and above complete steps; level 1 and auditors follow items.
-  out.push(level === '1' || level === 'auditor' ? guide('follow', '/items') : guide('complete', '/work'))
+  // Everyone but auditors completes steps (ruling R7: level 1 completes the
+  // steps they own). Level 1 and auditors also get the guide to follow an item.
+  if (level !== 'auditor') out.push(guide('complete', '/work'))
+  if (level === '1' || level === 'auditor') out.push(guide('follow', '/items'))
   if (can(level, 'createItem')) out.push(guide('create', '/items'))
   return out
 }
@@ -72,7 +75,9 @@ export function HowToDialog({ open, onClose }: { open: boolean; onClose: () => v
     }
   }
 
-  return (
+  // In a portal on <body>, so no sticky ancestor's stacking context can put
+  // the header above the backdrop.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onMouseDown={onClose}>
       <div
         ref={dialogRef}
@@ -128,6 +133,7 @@ export function HowToDialog({ open, onClose }: { open: boolean; onClose: () => v
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

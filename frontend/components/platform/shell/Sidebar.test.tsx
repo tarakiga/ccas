@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // The real Auth0 client is never built here (and its crypto needs a browser).
@@ -88,4 +89,27 @@ it('shows workspace name when more than one workspace', () => {
   const brand = screen.getByRole('button', { name: /Switch workspace/ })
   expect(within(brand).getByText('Shipments')).toBeInTheDocument()
   expect(within(brand).queryByText('Logistics')).not.toBeInTheDocument()
+})
+
+it('aside does not clip the workspace menu when folded', async () => {
+  const { container } = renderSidebar('2')
+  const aside = container.querySelector('aside')!
+  expect(aside.className).not.toMatch(/overflow-(hidden|clip|auto|scroll)/)
+  await userEvent.click(screen.getByRole('button', { name: /Switch workspace/ }))
+  const menu = screen.getByRole('menu', { name: 'Workspaces' })
+  expect(menu).toBeInTheDocument()
+  // No ancestor between the menu and the page clips it.
+  let el: HTMLElement | null = menu.parentElement
+  while (el && el !== document.body) {
+    expect(el.className).not.toMatch(/overflow-(hidden|clip)/)
+    el = el.parentElement
+  }
+})
+
+it('How to dialog renders on body, outside the aside', async () => {
+  const { container } = renderSidebar('2')
+  await userEvent.click(screen.getByRole('button', { name: /How to/ }))
+  const dialog = screen.getByRole('dialog', { name: 'How to' })
+  expect(container.querySelector('aside')!.contains(dialog)).toBe(false)
+  expect(dialog.closest('body')).toBe(document.body)
 })

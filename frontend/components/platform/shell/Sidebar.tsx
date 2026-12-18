@@ -70,7 +70,7 @@ export function Sidebar() {
   const items = navItems(level, workspace.item_label)
 
   return (
-    <aside className="sticky top-0 flex h-screen w-72 shrink-0 flex-col overflow-hidden bg-[var(--sidebar-bg,#0F172A)] text-white max-[1099px]:w-20">
+    <aside className="sticky top-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-[var(--sidebar-bg,#0F172A)] text-white max-[1099px]:w-20">
       <WorkspaceSwitcher />
 
       <nav aria-label={t('shell.nav.label')} className="flex-1 px-3 py-4">
