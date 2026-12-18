@@ -14,6 +14,10 @@ export interface DialogProps {
   footer?: ReactNode
   children?: ReactNode
   size?: 'md' | 'wide'
+  /** Whether a click on the backdrop closes the dialog. Turn off while a form holds input. */
+  dismissOnBackdrop?: boolean
+  /** Whether Escape closes the dialog. Turn off while a form holds input; the close button still works. */
+  dismissOnEscape?: boolean
 }
 
 const FOCUSABLE =
@@ -25,10 +29,21 @@ function focusables(root: HTMLElement): HTMLElement[] {
 
 /**
  * A modal dialog in a portal on <body>. The header and footer stay in view and
- * the body scrolls between them. Escape closes it, Tab stays inside it, the
+ * the body scrolls between them. Escape and a backdrop click close it (unless
+ * turned off), Tab stays inside it, the
  * page behind does not scroll, and focus goes back to whatever opened it.
  */
-export function Dialog({ open, title, subtitle, onClose, footer, children, size = 'md' }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  subtitle,
+  onClose,
+  footer,
+  children,
+  size = 'md',
+  dismissOnBackdrop = true,
+  dismissOnEscape = true,
+}: DialogProps) {
   const titleId = useId()
   const descId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
@@ -59,7 +74,7 @@ export function Dialog({ open, title, subtitle, onClose, footer, children, size 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') {
       e.stopPropagation()
-      onCloseRef.current()
+      if (dismissOnEscape) onCloseRef.current()
       return
     }
     if (e.key !== 'Tab' || !panelRef.current) return
@@ -83,7 +98,9 @@ export function Dialog({ open, title, subtitle, onClose, footer, children, size 
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-      onMouseDown={() => onCloseRef.current()}
+      onMouseDown={() => {
+        if (dismissOnBackdrop) onCloseRef.current()
+      }}
     >
       <div
         ref={panelRef}

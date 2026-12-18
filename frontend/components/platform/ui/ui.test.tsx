@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import type { Branch, OptionList } from '@/lib/platform/api/types'
@@ -90,6 +90,32 @@ describe('Dialog', () => {
     const body = screen.getByLabelText('Name').parentElement as HTMLElement
     expect(body.className).toMatch(/overflow-y-auto/)
     expect(body.className).toMatch(/min-h-0/)
+  })
+
+  it('closes on a backdrop click by default', () => {
+    const onClose = jest.fn()
+    render(
+      <Dialog open title="Edit details" onClose={onClose}>
+        <input aria-label="x" />
+      </Dialog>,
+    )
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps open on a backdrop click or Escape when dismissal is turned off', async () => {
+    const user = userEvent.setup()
+    const onClose = jest.fn()
+    render(
+      <Dialog open title="Edit details" onClose={onClose} dismissOnBackdrop={false} dismissOnEscape={false}>
+        <input aria-label="x" />
+      </Dialog>,
+    )
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(onClose).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
 
