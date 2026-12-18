@@ -137,9 +137,22 @@ class PersonOut(_Out):
     successor_person_id: uuid.UUID | None
 
 
+class PreferencesOut(BaseModel):
+    theme: Literal["light", "dark", "system"]
+    email_alerts: bool
+
+
 class MeOut(PersonOut):
     level: str | None
     organisation_id: uuid.UUID
+    preferences: PreferencesOut
+
+
+class PreferencesIn(_In):
+    # Omitted fields keep their value. The theme is checked by the service so the
+    # error carries the platform message.
+    theme: str | None = None
+    email_alerts: bool | None = None
 
 
 class PersonInvite(_In):
@@ -316,6 +329,16 @@ class ItemOut(BaseModel):
     steps: list[StepInstanceOut]
 
 
+class OpenStepOut(_Out):
+    instance_id: uuid.UUID
+    step_name: str
+    department_name: str
+    owner_name: str | None
+    overdue_days: int
+    level: int
+    waiting: bool
+
+
 class ItemRowOut(_Out):
     id: uuid.UUID
     reference: str
@@ -325,6 +348,10 @@ class ItemRowOut(_Out):
     worst_level: int
     key_date: date | None
     deadline: date | None
+    values: dict
+    days_late: int
+    risk: Literal["low", "medium", "high", "critical"]
+    open_steps: list[OpenStepOut]
 
 
 class ItemPage(BaseModel):
@@ -386,12 +413,24 @@ class OpenedOut(BaseModel):
 
 class WorkRowOut(_Out):
     instance_id: uuid.UUID
+    item_id: uuid.UUID
     item_reference: str
+    item_values: dict
+    branch_id: uuid.UUID
+    step_id: uuid.UUID
     step_name: str
+    department_id: uuid.UUID
+    department_name: str
+    owner_person_id: uuid.UUID | None
+    owner_name: str | None
+    owner_source: str
     target_date: date | None
     overdue_days: int
     level: int
     waiting: bool
+    waiting_party_label: str | None
+    waiting_expected_on: date | None
+    status: Literal["open", "waiting", "rework"]
 
 
 class DepartmentLoadOut(BaseModel):
@@ -435,6 +474,13 @@ class AlertOut(_Out):
     opened_at: datetime
     created_at: datetime
     acknowledged_at: datetime | None
+    item_reference: str
+    step_name: str
+    department_name: str
+    owner_name: str | None
+    overdue_days: int
+    branch_id: uuid.UUID
+    acknowledged_by_me: bool
 
 
 # --- audit ------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@ from app.platform.api.routing import platform_api_router
 from app.platform.auth.identity import actor_for, current_person, tenant_session
 from app.platform.auth.levels import level_of, require
 from app.platform.org import people
-from app.platform.org.models import Person
+from app.platform.org.models import Person, preferences_of
 
 router = platform_api_router()
 ADMIN = require("admin")
@@ -19,8 +19,27 @@ TAGS = ["platform: people"]
 
 @router.get("/me", response_model=sc.MeOut, tags=TAGS)
 def me(person: Person = Depends(current_person), s: Session = Depends(tenant_session)):
+    return _me_out(s, person)
+
+
+@router.put("/me/preferences", response_model=sc.MeOut, tags=TAGS)
+def put_preferences(
+    body: sc.PreferencesIn, person: Person = Depends(current_person),
+    s: Session = Depends(tenant_session),
+):
+    """Change the signed-in person's own preferences; omitted fields keep their value."""
+    people.set_preferences(s, actor=actor_for(person), person=person, **body.model_dump(
+        exclude_unset=True
+    ))
+    return _me_out(s, person)
+
+
+def _me_out(s: Session, person: Person) -> sc.MeOut:
     out = sc.PersonOut.model_validate(person).model_dump()
-    return sc.MeOut(**out, level=level_of(s, person), organisation_id=person.organisation_id)
+    return sc.MeOut(
+        **out, level=level_of(s, person), organisation_id=person.organisation_id,
+        preferences=preferences_of(person),
+    )
 
 
 @router.get("/people", response_model=list[sc.PersonOut], tags=TAGS)

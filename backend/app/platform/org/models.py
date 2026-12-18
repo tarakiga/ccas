@@ -16,6 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.platform.db import PlatformBase, TenantMixin
@@ -29,6 +30,16 @@ OPTION_LIST_KEYS = (
     "currency",
 )
 COLOUR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+# A person's own settings; stored sparsely (only what they changed), read through
+# ``preferences_of`` so a missing key takes its default.
+THEMES = ("light", "dark", "system")
+DEFAULT_PREFERENCES = {"theme": "system", "email_alerts": True}
+PREFERENCES_CHECK = (
+    "jsonb_typeof(preferences) = 'object'"
+    " AND (NOT preferences ? 'theme' OR preferences->>'theme' IN ('light', 'dark', 'system'))"
+    " AND (NOT preferences ? 'email_alerts'"
+    " OR jsonb_typeof(preferences->'email_alerts') = 'boolean')"
+)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -81,6 +92,7 @@ class Person(TenantMixin, PlatformBase):
     __table_args__ = (
         CheckConstraint(_in("status", PERSON_STATUSES), name="ck_person_status"),
         Index("uq_person_organisation_email", "organisation_id", text("lower(email)"), unique=True),
+        CheckConstraint(PREFERENCES_CHECK, name="ck_person_preferences"),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -97,6 +109,14 @@ class Person(TenantMixin, PlatformBase):
     away_until: Mapped[date | None] = mapped_column(Date)
     stand_in_person_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("person.id"))
     successor_person_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("person.id"))
+    preferences: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+
+
+def preferences_of(person: Person) -> dict:
+    """The person's preferences with the defaults filled in."""
+    return {**DEFAULT_PREFERENCES, **(person.preferences or {})}
 
 
 class OptionList(TenantMixin, PlatformBase):

@@ -14,7 +14,6 @@ from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
 from app.platform.items.models import StepInstance
 from app.platform.org.models import Person
-from app.platform.views.common import workspace_and_calendar
 from app.platform.views.item_detail import item_detail
 from app.platform.views.items_list import list_items
 from app.platform.workflow.models import Step
@@ -62,13 +61,17 @@ def get_items(
     page: int = 1,
     page_size: int = 25,
     sort: str = "risk",
+    due: str | None = None,
     person: Person = Depends(current_person),
     s: Session = Depends(tenant_session),
 ):
-    workspace_and_calendar(s, workspace_id)  # 404 for a workspace of another organisation
+    """``due``: ``soon`` or ``overdue``. ``q`` matches the reference, text values and
+    the names and owners of open steps, ignoring case."""
+    # list_items gives 404 for a workspace of another organisation and works out
+    # today in the organisation's time zone.
     result = list_items(
         s, workspace_id=workspace_id, branch_id=branch_id, status=status_,
-        department_id=department_id, q=q, page=page, page_size=page_size, sort=sort,
+        department_id=department_id, q=q, page=page, page_size=page_size, sort=sort, due=due,
     )
     return sc.ItemPage(
         items=[sc.ItemRowOut.model_validate(row) for row in result.items],

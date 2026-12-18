@@ -30,7 +30,15 @@ from app.platform.items.complete import (
     owner_source_for,
 )
 from app.platform.items.create import AREA
-from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUSES, Item, StepInstance
+from app.platform.items.models import (
+    ACTIVE_STEP_STATUSES,
+    FINISHED_STEP_STATUSES,
+    SENT_BACK_ACTION,
+    SENT_BACK_FIELD,
+    STEP_REOPENED_ACTION,
+    Item,
+    StepInstance,
+)
 from app.platform.items.owners import resolve_owner
 from app.platform.escalation.ladder import ladder_for, level_now
 from app.platform.items.targets import target_for
@@ -287,7 +295,7 @@ def reopen_step(
         today=_today(s, ctx.item, now), now=now,
     )
     changes = [("Status", before, "open")]
-    ctx.record("Step reopened", changes=changes, reason=reason)
+    ctx.record(STEP_REOPENED_ACTION, changes=changes, reason=reason)
     if item_reopened:
         record(
             s, actor=ctx.audit_actor, area=AREA, entity=ctx.workspace.item_one,
@@ -333,7 +341,9 @@ def send_back(
     if inst.status != "pending":
         _make_pending(inst)
         s.flush()
-    ctx.record("Sent back", changes=[("Sent back to", None, target_step.name)], reason=reason)
+    ctx.record(
+        SENT_BACK_ACTION, changes=[(SENT_BACK_FIELD, None, target_step.name)], reason=reason
+    )
     return target
 
 
@@ -360,6 +370,17 @@ def _option_value_in(
 def option_label(s: Session, value_id: uuid.UUID | None) -> str | None:
     value = s.get(OptionValue, value_id) if value_id else None
     return value.label if value else None
+
+
+def option_labels(s: Session, value_ids) -> dict[uuid.UUID, str]:
+    """``option_label`` for many values in one query (for lists)."""
+    ids = {v for v in value_ids if v is not None}
+    if not ids:
+        return {}
+    rows = s.execute(
+        select(OptionValue.id, OptionValue.label).where(OptionValue.id.in_(ids))
+    ).all()
+    return dict(rows)
 
 
 def set_waiting(

@@ -31,6 +31,11 @@ OWNER_SOURCES = (
 # Statuses that count as work currently sitting with the owner.
 ACTIVE_STEP_STATUSES = ("open", "waiting_external")
 FINISHED_STEP_STATUSES = ("done", "skipped")
+# Audit actions that put a finished step back to work; the read models show the
+# reopened step as rework.
+STEP_REOPENED_ACTION = "Step reopened"
+SENT_BACK_ACTION = "Sent back"
+SENT_BACK_FIELD = "Sent back to"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

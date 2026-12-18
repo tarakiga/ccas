@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 from app.platform.api import schemas as sc
 from app.platform.api.routing import platform_api_router
 from app.platform.auth.identity import current_person, tenant_session
+from app.platform.auth.levels import require
 from app.platform.calendar import calendar_for, local_date
 from app.platform.org.models import Person
 from app.platform.views.bottlenecks import bottlenecks
 from app.platform.views.common import workspace_and_calendar
 from app.platform.views.metrics import on_time
-from app.platform.views.my_work import my_work
+from app.platform.views.my_work import unowned_work, work_list
 
 router = platform_api_router()
 TAGS = ["platform: views"]
@@ -26,10 +27,24 @@ def _today(s: Session, person: Person) -> date:
 
 @router.get("/workspaces/{workspace_id}/my-work", response_model=list[sc.WorkRowOut], tags=TAGS)
 def get_my_work(
-    workspace_id: uuid.UUID, person: Person = Depends(current_person),
+    workspace_id: uuid.UUID, scope: str = "mine", department_id: uuid.UUID | None = None,
+    branch_id: uuid.UUID | None = None, person: Person = Depends(current_person),
     s: Session = Depends(tenant_session),
 ):
-    return my_work(s, person_id=person.id, workspace_id=workspace_id, today=_today(s, person))
+    """``scope``: ``mine`` (default), ``department`` (my role's department) or ``all``
+    (level 3, admin and auditor). Most overdue first, then the earliest target date."""
+    return work_list(
+        s, viewer=person, workspace_id=workspace_id, today=_today(s, person), scope=scope,
+        department_id=department_id, branch_id=branch_id,
+    )
+
+
+@router.get("/workspaces/{workspace_id}/unowned", response_model=list[sc.WorkRowOut], tags=TAGS)
+def get_unowned(
+    workspace_id: uuid.UUID, branch_id: uuid.UUID | None = None,
+    person: Person = Depends(require("admin")), s: Session = Depends(tenant_session),
+):
+    return unowned_work(s, workspace_id=workspace_id, today=_today(s, person), branch_id=branch_id)
 
 
 @router.get("/workspaces/{workspace_id}/bottlenecks", response_model=sc.BottlenecksOut,

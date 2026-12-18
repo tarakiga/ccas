@@ -16,7 +16,7 @@ from app.platform.calendar import calendar_for, days_between, local_date
 from app.platform.errors import NotFound
 from app.platform.escalation.ladder import LEVEL_NAMES, ladder_for, level_for
 from app.platform.escalation.models import Alert
-from app.platform.escalation.notify import Notifier
+from app.platform.escalation.notify import Notifier, deliver
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Department, Person, Role
 from app.platform.org.people import sweep_inactive_owners
@@ -183,7 +183,7 @@ def run_escalation(
 
 def send_messages(messages: list[Message], notifier: Notifier) -> None:
     for m in messages:
-        notifier.send(m.person, m.subject, m.body)
+        deliver(notifier, m.person, m.subject, m.body)
 
 
 def evaluate(
