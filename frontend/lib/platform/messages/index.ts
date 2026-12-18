@@ -1,0 +1,61 @@
+/**
+ * The message catalogue. Every user-visible string in the platform screens
+ * comes from here through `t()`.
+ *
+ * Each screen area keeps its copy in its own `en/<area>.ts` file; add the file
+ * to `mergeCatalogues(...)` below. Duplicate keys are an error.
+ */
+import common from './en/common'
+
+export type Catalogue = Record<string, string>
+export type MessageVars = Record<string, string | number>
+
+export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
+  const out: Catalogue = {}
+  for (const part of parts) {
+    for (const [key, value] of Object.entries(part)) {
+      if (key in out) throw new Error(`Duplicate message key: ${key}`)
+      out[key] = value
+    }
+  }
+  return out
+}
+
+const catalogue: Catalogue = mergeCatalogues(common)
+
+const plurals = new Intl.PluralRules('en')
+
+function interpolate(message: string, vars?: MessageVars): string {
+  if (!vars) return message
+  return message.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+  )
+}
+
+function lookup(messages: Catalogue, key: string, vars?: MessageVars): string | undefined {
+  if (vars && typeof vars.count === 'number') {
+    const form = plurals.select(vars.count) === 'one' ? 'one' : 'other'
+    const chosen = messages[`${key}_${form}`] ?? messages[key] ?? messages[`${key}_other`]
+    if (chosen !== undefined) return chosen
+  }
+  return messages[key]
+}
+
+/** `t()` against a given catalogue. Unknown keys throw under test and fall back to the key otherwise. */
+export function translate(messages: Catalogue, key: string, vars?: MessageVars): string {
+  const message = lookup(messages, key, vars)
+  if (message === undefined) {
+    if (process.env.NODE_ENV === 'test') throw new Error(`Unknown message key: ${key}`)
+    return key
+  }
+  return interpolate(message, vars)
+}
+
+export function t(key: string, vars?: MessageVars): string {
+  return translate(catalogue, key, vars)
+}
+
+/** The hook form of `t`, so a locale can be added later without touching components. */
+export function useT(): typeof t {
+  return t
+}
