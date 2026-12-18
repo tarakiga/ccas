@@ -30,8 +30,15 @@ function normalise(value: unknown): string | undefined {
   return text === '' ? undefined : text
 }
 
-function lower(label: string): string {
-  return label.toLocaleLowerCase('en-GB')
+/** Two or more capitals and no small letters: an acronym such as ETA, ID or VAT. */
+const ACRONYM = /^[^a-z]*[A-Z][^a-z]*[A-Z][^a-z]*$/
+
+/** The label lower-cased for use inside a sentence, keeping acronyms as written. */
+export function lower(label: string): string {
+  return label
+    .split(/(\s+)/)
+    .map((word) => (ACRONYM.test(word) ? word : word.toLocaleLowerCase('en-GB')))
+    .join('')
 }
 
 function missingMessage(f: FieldSpec): string {

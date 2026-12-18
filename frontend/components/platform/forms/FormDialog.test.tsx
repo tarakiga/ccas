@@ -168,6 +168,47 @@ describe('FormDialog', () => {
     expect(alert).toHaveTextContent('ghost: Unknown field')
   })
 
+  it('server field error stays when the field loses focus unchanged', async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest
+      .fn()
+      .mockRejectedValue(new ApiError(422, { errors: { ref: 'That reference is already used' } }))
+    renderForm({ mode: 'edit', ctaLabel: 'Save changes', initial: { ref: 'SHP-1', mode: 'opt-air' }, onSubmit })
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const ref = screen.getByLabelText(/^Reference/)
+    expect(ref).toHaveFocus()
+    await user.tab()
+    expect(ref).not.toHaveFocus()
+    expect(ref).toHaveAttribute('aria-invalid', 'true')
+    expect(ref).toHaveAccessibleDescription('That reference is already used')
+    expect(screen.getByRole('tab', { name: /Basics/ })).toHaveTextContent('Needs attention')
+    expect(screen.getByRole('alert')).toHaveTextContent('One field needs attention.')
+
+    // Following the summary link and leaving again keeps it too.
+    await user.click(screen.getByRole('link', { name: 'That reference is already used' }))
+    expect(ref).toHaveFocus()
+    await user.tab()
+    expect(ref).toHaveAccessibleDescription('That reference is already used')
+  })
+
+  it('server field error clears once the value changes and passes', async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest
+      .fn()
+      .mockRejectedValue(new ApiError(422, { errors: { ref: 'That reference is already used' } }))
+    renderForm({ mode: 'edit', ctaLabel: 'Save changes', initial: { ref: 'SHP-1', mode: 'opt-air' }, onSubmit })
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const ref = screen.getByLabelText(/^Reference/)
+    await user.type(ref, '2')
+    await user.tab()
+    expect(ref).toHaveValue('SHP-12')
+    expect(ref).not.toHaveAttribute('aria-invalid')
+    expect(ref).toHaveAccessibleDescription('')
+    expect(screen.getByRole('tab', { name: 'Basics' })).not.toHaveTextContent('Needs attention')
+  })
+
   it('summary counts fields and focus moves to first error', async () => {
     const user = userEvent.setup()
     const props = renderForm({ sections: SHORT, ctaLabel: 'Save' })

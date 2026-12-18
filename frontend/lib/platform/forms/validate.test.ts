@@ -34,7 +34,19 @@ describe('validateField required messages', () => {
 
   it('asks to choose a date for a missing date', () => {
     expect(validateField(field({ type: 'date', label: 'ETA', required: true }), '', TODAY)).toBe(
-      'Choose a date for the eta.',
+      'Choose a date for the ETA.',
+    )
+  })
+
+  it('keeps acronyms in capitals when lower-casing the label', () => {
+    expect(validateField(field({ type: 'date', label: 'ETA', required: true }), '', TODAY)).toBe(
+      'Choose a date for the ETA.',
+    )
+    expect(validateField(field({ type: 'text', label: 'Customer VAT ID', required: true }), '', TODAY)).toBe(
+      'Enter the customer VAT ID.',
+    )
+    expect(validateField(field({ type: 'text', label: 'A Name', required: true }), '', TODAY)).toBe(
+      'Enter the a name.',
     )
   })
 
@@ -86,7 +98,7 @@ describe('validateField value messages', () => {
 
   it('treats a value that is not a date as missing a date', () => {
     expect(validateField(field({ type: 'date', label: 'ETA' }), '2026-13-40', TODAY)).toBe(
-      'Choose a date for the eta.',
+      'Choose a date for the ETA.',
     )
   })
 

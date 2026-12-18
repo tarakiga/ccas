@@ -118,6 +118,8 @@ export function FormDialog({
 
   const submittingRef = useRef(false)
   const touched = useRef(new Set<string>())
+  /** For each field showing an API 422 message, the value the API refused. */
+  const serverErrors = useRef(new Map<string, string>())
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const summaryRef = useRef<HTMLDivElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -161,9 +163,22 @@ export function FormDialog({
     })
   }
 
+  /**
+   * True while a field still holds the value the API refused: its message
+   * stays until the value changes. Once it changes, the API's message is
+   * forgotten and the client rules decide.
+   */
+  function keepsServerError(name: string, value: string): boolean {
+    if (!serverErrors.current.has(name)) return false
+    if (serverErrors.current.get(name) === value) return true
+    serverErrors.current.delete(name)
+    return false
+  }
+
   function check(name: string, value: string) {
     const f = byName.get(name)
-    if (f) setFieldError(name, validateField(f, value, today))
+    if (!f || keepsServerError(name, value)) return
+    setFieldError(name, validateField(f, value, today))
   }
 
   function onFieldChange(name: string, value: string) {
@@ -212,7 +227,9 @@ export function FormDialog({
     const stepErrors = validateValues(current.fields, values, today)
     setErrors((prev) => {
       const out = { ...prev }
-      for (const f of current.fields) delete out[f.name]
+      for (const f of current.fields) {
+        if (!keepsServerError(f.name, values[f.name] ?? '')) delete out[f.name]
+      }
       return { ...out, ...stepErrors }
     })
     if (Object.keys(stepErrors).length > 0) {
@@ -231,6 +248,7 @@ export function FormDialog({
   async function submit() {
     if (submittingRef.current) return
     cancelTimers()
+    serverErrors.current.clear()
     const all = validateValues(fields, values, today)
     setErrors(all)
     setOthers([])
@@ -250,8 +268,10 @@ export function FormDialog({
         const matched: FormErrors = {}
         const unmatched: SummaryItem[] = []
         for (const [key, message] of Object.entries(e.fieldErrors)) {
-          if (byName.has(key) && byName.get(key)?.type !== 'readonly') matched[key] = message
-          else unmatched.push({ key, message })
+          if (byName.has(key) && byName.get(key)?.type !== 'readonly') {
+            matched[key] = message
+            serverErrors.current.set(key, values[key] ?? '')
+          } else unmatched.push({ key, message })
         }
         setErrors(matched)
         setOthers(unmatched)
