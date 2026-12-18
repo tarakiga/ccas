@@ -23,9 +23,14 @@ function valueAt(optionByKey: Lookup, key: string, index: number) {
 
 const ESCALATION_DEFAULT_COLOURS = ['#6B7280', '#F59E0B', '#F97316', '#DC2626']
 
-/** Escalation level 0 (due) to 3 (with management), from the `escalation_level` list. */
+/**
+ * The label for a step's `escalation_level`. The backend ladder runs from 0
+ * (not escalated) through 1 due, 2 late, 3 with department head, to 4 with
+ * management; the `escalation_level` list holds those four names at positions
+ * 0 to 3. Level 0 reads as due.
+ */
 export function escalationLabel(optionByKey: Lookup, level: number): OptionLabel {
-  const index = Math.max(0, Math.min(3, level))
+  const index = Math.max(0, Math.min(3, level - 1))
   const value = valueAt(optionByKey, 'escalation_level', index)
   return value
     ? { label: value.label, colour: value.colour }

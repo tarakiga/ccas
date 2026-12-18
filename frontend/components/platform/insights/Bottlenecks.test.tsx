@@ -197,3 +197,21 @@ it('branch comparison only when all branches and more than one', async () => {
   await screen.findByRole('region', { name: 'By department' })
   expect(screen.queryByRole('region', { name: 'Branch comparison' })).not.toBeInTheDocument()
 })
+
+it('overdue badge names the escalation level from the backend ladder', async () => {
+  const base = makeInsights()
+  serve(
+    makeInsights({
+      overdue: [
+        { ...base.overdue[0], level: 1 },
+        { ...base.overdue[1], level: 3 },
+        { ...base.overdue[2], level: 4 },
+      ],
+    }),
+  )
+  renderPage()
+  const region = await screen.findByRole('region', { name: 'Overdue steps and who owns them' })
+  expect(within(region).getByText('1 day · Due')).toBeInTheDocument()
+  expect(within(region).getByText('2 days · With department head')).toBeInTheDocument()
+  expect(within(region).getByText('3 days · With management')).toBeInTheDocument()
+})

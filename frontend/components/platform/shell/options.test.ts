@@ -1,0 +1,34 @@
+import type { OptionList } from '@/lib/platform/api/types'
+import { escalationLabel } from './options'
+
+const none = () => undefined
+
+const list: OptionList = {
+  id: 'l1',
+  name: 'Escalation level',
+  system: true,
+  template_code: 'starter',
+  key: 'escalation_level',
+  values: [
+    { id: 'v3', label: 'Board', position: 3, archived_at: null, colour: '#DC2626' },
+    { id: 'v0', label: 'Due soon', position: 0, archived_at: null, colour: '#6B7280' },
+    { id: 'v1', label: 'Running late', position: 1, archived_at: null, colour: '#F59E0B' },
+    { id: 'v2', label: 'Head of department', position: 2, archived_at: null, colour: '#F97316' },
+  ],
+}
+const withList = (key: string) => (key === 'escalation_level' ? list : undefined)
+
+it('maps backend ladder levels 1 to 4 onto list positions 0 to 3', () => {
+  expect(escalationLabel(none, 0).label).toBe('Due')
+  expect(escalationLabel(none, 1).label).toBe('Due')
+  expect(escalationLabel(none, 2).label).toBe('Late')
+  expect(escalationLabel(none, 3).label).toBe('With department head')
+  expect(escalationLabel(none, 4).label).toBe('With management')
+  expect(escalationLabel(none, 9).label).toBe('With management')
+})
+
+it('reads the option list by position', () => {
+  expect(escalationLabel(withList, 1)).toEqual({ label: 'Due soon', colour: '#6B7280' })
+  expect(escalationLabel(withList, 3)).toEqual({ label: 'Head of department', colour: '#F97316' })
+  expect(escalationLabel(withList, 4)).toEqual({ label: 'Board', colour: '#DC2626' })
+})

@@ -54,6 +54,7 @@ const shell = {
   'shell.bell.subNoOwner_other': '{count} days overdue, no owner',
   'shell.bell.viewAll': 'View all alerts',
   'shell.bell.error': 'We could not load your notifications.',
+  // Template defaults for the `escalation_level` list, by position: ladder levels 1 to 4.
   'shell.escalation.0': 'Due',
   'shell.escalation.1': 'Late',
   'shell.escalation.2': 'With department head',
