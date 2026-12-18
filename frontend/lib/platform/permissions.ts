@@ -99,6 +99,16 @@ export function stepActions(ctx: StepActionContext): StepActions {
     else if (isAdmin) complete = 'on_behalf'
   }
 
+  if (level === '1') {
+    // Deliberate frontend restriction beyond the backend (ruling R7): level 1
+    // may complete, or skip an optional step, only as the current owner or a
+    // holder of the step's role at the item's branch, and never sees waiting,
+    // send back, reassign or reopen, even as department head or current owner.
+    // (The API would also let a level-1 owner mark a step as waiting.)
+    const own = complete !== null && (isOwner || holdsRole) ? 'own' : null
+    return { ...none, complete: own, skip: own !== null && step.optional }
+  }
+
   return {
     complete,
     skip: complete !== null && step.optional,

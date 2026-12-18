@@ -201,3 +201,41 @@ test('a deactivated person gets nothing', () => {
   })
   expect(a).toEqual(NOTHING)
 })
+
+test('level 1 current owner completes but gets no other step action', () => {
+  const a = stepActions({ me: me({ id: 'p-someone', level: '1' }), level: '1', instance: instance(), step: step(), departments })
+  expect(a).toEqual({ complete: 'own', skip: false, waiting: false, sendBack: false, reassign: false, reopen: false })
+  const optional = stepActions({
+    me: me({ id: 'p-someone', level: '1' }),
+    level: '1',
+    instance: instance(),
+    step: step({ optional: true }),
+    departments,
+  })
+  expect(optional.skip).toBe(true)
+  const waiting = stepActions({
+    me: me({ id: 'p-someone', level: '1' }),
+    level: '1',
+    instance: instance({ status: 'waiting_external' }),
+    step: step(),
+    departments,
+  })
+  expect(waiting).toEqual(NOTHING)
+})
+
+test('level 1 department head gets no step action without owning or holding the role', () => {
+  const head = me({ id: 'p-head', level: '1' })
+  expect(stepActions({ me: head, level: '1', instance: instance(), step: step(), departments })).toEqual(NOTHING)
+  expect(
+    stepActions({ me: head, level: '1', instance: instance({ status: 'done' }), step: step(), departments }),
+  ).toEqual(NOTHING)
+  // Holding the role as well: complete only.
+  const holder = stepActions({
+    me: me({ id: 'p-head', role_id: 'r-owner', level: '1' }),
+    level: '1',
+    instance: instance(),
+    step: step(),
+    departments,
+  })
+  expect(holder).toEqual({ complete: 'own', skip: false, waiting: false, sendBack: false, reassign: false, reopen: false })
+})
