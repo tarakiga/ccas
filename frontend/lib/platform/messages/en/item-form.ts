@@ -25,8 +25,8 @@ const itemForm = {
   'itemForm.emptyList': 'This list has no options yet. Add them in Admin, Option lists.',
 
   // Results
-  'itemForm.created': '{ref} created. It is at the top of the list, and its first step is with {owner}.',
-  'itemForm.createdNoStep': '{ref} created. It is at the top of the list.',
+  'itemForm.created': '{ref} created. Its first step is with {owner}.',
+  'itemForm.createdNoStep': '{ref} created.',
   'itemForm.noChanges': 'No changes to {ref}.',
   'itemForm.saved_one': '{ref} saved. {count} change recorded in the audit trail.',
   'itemForm.saved_other': '{ref} saved. {count} changes recorded in the audit trail.',

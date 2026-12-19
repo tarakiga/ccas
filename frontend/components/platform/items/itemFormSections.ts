@@ -15,7 +15,9 @@
  * Limits mirror `fields/validate.py`: numbers and money are plain decimals,
  * dates ISO dates, options active values of the field's list, people active
  * people. The inventory's limits (text up to 80 characters, numbers and money
- * 0 or more) are checked here only; the API does not enforce them yet.
+ * 0 or more) are checked here only; the API does not enforce them yet. On
+ * edit, a stored value that already breaks one of these limits drops that
+ * limit for its field, so older data never blocks saving another field.
  */
 import type { WorkflowField } from '@/lib/platform/api/endpoints/items'
 import type { Branch, OptionList, Workspace } from '@/lib/platform/api/types'
@@ -54,7 +56,7 @@ export interface ItemFormContext {
   /** A date as the organisation writes it. */
   dateText: (iso: string) => string
   /** On edit: the item. */
-  item?: { reference: string; branch_id: string; key_date: string | null }
+  item?: { reference: string; branch_id: string; key_date: string | null; values?: Record<string, unknown> }
 }
 
 /** The item fields of the workflow (not step fields), in position order. */
@@ -80,6 +82,20 @@ export function branchOptions(branches: Branch[], workspace: Workspace): FieldOp
 }
 
 /** An item field as a form field, or null when the form has no input for its type (line items, documents). */
+/** On edit: the stored text is longer than the form allows. */
+function storedTooLong(f: WorkflowField, ctx: ItemFormContext): boolean {
+  const stored = ctx.mode === 'edit' ? ctx.item?.values?.[f.key] : undefined
+  return typeof stored === 'string' && stored.length > TEXT_MAX
+}
+
+/** On edit: the stored number is below the form's minimum of 0. */
+function storedNegative(f: WorkflowField, ctx: ItemFormContext): boolean {
+  const stored = ctx.mode === 'edit' ? ctx.item?.values?.[f.key] : undefined
+  if (stored === null || stored === undefined || String(stored).trim() === '') return false
+  const n = Number(stored)
+  return Number.isFinite(n) && n < 0
+}
+
 function fieldSpec(f: WorkflowField, ctx: ItemFormContext): FieldSpec | null {
   const base = { name: valueName(f.key), label: f.label, required: f.required }
   if (f.key_date) {
@@ -96,16 +112,16 @@ function fieldSpec(f: WorkflowField, ctx: ItemFormContext): FieldSpec | null {
   }
   switch (f.type) {
     case 'text':
-      return { ...base, type: 'text', maxLength: TEXT_MAX }
+      return { ...base, type: 'text', maxLength: storedTooLong(f, ctx) ? undefined : TEXT_MAX }
     case 'long_text':
       return { ...base, type: 'textarea' }
     case 'number':
-      return { ...base, type: 'number', min: 0 }
+      return { ...base, type: 'number', min: storedNegative(f, ctx) ? undefined : 0 }
     case 'money':
       return {
         ...base,
         type: 'money',
-        min: 0,
+        min: storedNegative(f, ctx) ? undefined : 0,
         label: ctx.currency ? t('itemForm.money', { label: f.label, currency: ctx.currency }) : f.label,
       }
     case 'date':

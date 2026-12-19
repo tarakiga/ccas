@@ -9,6 +9,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { apiFetch } from '../client'
+import { MAX_REASON } from './steps'
 import type { Step, StepInstance } from '../types'
 
 /** One open step on a list row (`OpenStepOut`). */
@@ -256,8 +257,6 @@ export function useWorkflow(workspaceId: string) {
 
 // --- Creating and changing items ------------------------------------------------------------
 
-/** `audit_entry.reason` is String(1000) and `manage._reason` refuses longer reasons. */
-const MAX_KEY_DATE_REASON = 1000
 
 /** `ItemCreate`: the branch and the `on_create` values (blank optional values left out). */
 export const itemCreateBody = z.strictObject({
@@ -271,7 +270,7 @@ export const itemEditBody = z.strictObject({ values: z.record(z.string(), z.unkn
 /** `KeyDateIn`: the new date and a reason (trimmed, 1 to 1000 characters). */
 export const keyDateBody = z.strictObject({
   new_date: z.iso.date(),
-  reason: z.string().trim().min(1).max(MAX_KEY_DATE_REASON),
+  reason: z.string().trim().min(1).max(MAX_REASON),
 })
 
 export type ItemCreateBody = z.infer<typeof itemCreateBody>

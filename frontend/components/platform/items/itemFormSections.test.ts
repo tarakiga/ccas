@@ -167,3 +167,21 @@ test('numbers, people, yes or no and long text map to their inputs', () => {
   // Line items have no input on this form yet.
   expect(byName(sections, valueName('lines'))).toBeUndefined()
 })
+
+test('edit keeps stored values that break the form limits', () => {
+  const fields = [field('supplier', 'Supplier', 0), field('count', 'Packages', 1, { type: 'number' }), field('ok', 'Other', 2)]
+  const item = {
+    reference: 'SHP-7',
+    branch_id: 'b1',
+    key_date: null,
+    values: { supplier: 'x'.repeat(81), count: '-2', ok: 'fine' },
+  }
+  const edit = itemFormSections(fields, ctx({ mode: 'edit', item }))
+  expect(byName(edit, valueName('supplier'))?.maxLength).toBeUndefined()
+  expect(byName(edit, valueName('count'))?.min).toBeUndefined()
+  // Values within the limits keep them, so a new value is still checked.
+  expect(byName(edit, valueName('ok'))?.maxLength).toBe(80)
+  const create = itemFormSections(fields, ctx())
+  expect(byName(create, valueName('supplier'))?.maxLength).toBe(80)
+  expect(byName(create, valueName('count'))?.min).toBe(0)
+})

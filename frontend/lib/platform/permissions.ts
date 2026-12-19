@@ -153,6 +153,16 @@ export interface KeyDateContext {
   }
 }
 
+/** Whether `me` heads a department that owns a step of the item (the key date rule's department heads). */
+export function headsItemDepartment(
+  me: Pick<Me, 'id'>,
+  departments: Department[],
+  item: { steps: { department_id: string }[] },
+): boolean {
+  const owning = new Set(item.steps.map((s) => s.department_id))
+  return departments.some((d) => d.head_person_id === me.id && owning.has(d.id))
+}
+
 /**
  * Who may change an item's key date ("Update {key date}"). Mirrors
  * `manage.change_key_date`: an open item; an administrator, or the head of a
@@ -164,8 +174,7 @@ export function canChangeKeyDate({ me, level, departments, item }: KeyDateContex
   if (me.status !== 'active' || item.status !== 'open') return false
   if (level === '1' || level === 'auditor' || !isLevel(level)) return false
   if (level === 'admin') return true
-  const owning = new Set(item.steps.map((s) => s.department_id))
-  const heads = departments.some((d) => d.head_person_id === me.id && owning.has(d.id))
+  const heads = headsItemDepartment(me, departments, item)
   const underLimit = item.key_date_change_limit === null || item.key_date_changes < item.key_date_change_limit
   return heads && underLimit
 }

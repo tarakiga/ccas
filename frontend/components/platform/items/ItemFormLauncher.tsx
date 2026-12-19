@@ -121,7 +121,9 @@ function ItemForm({ session, workflow, item, onClose, onDone }: FormProps & { it
         currency: session.format.currency,
         people,
         dateText: (iso) => dateText(iso, session),
-        item: item ? { reference: item.reference, branch_id: item.branch_id, key_date: item.key_date } : undefined,
+        item: item
+          ? { reference: item.reference, branch_id: item.branch_id, key_date: item.key_date, values: item.values }
+          : undefined,
       }),
     [workflow.fields, mode, session, workspace, keyField, people, item],
   )
@@ -200,9 +202,18 @@ function ItemForm({ session, workflow, item, onClose, onDone }: FormProps & { it
     }
   }
 
+  const title = item ? t('itemForm.edit.title', { ref: item.reference }) : t('itemForm.create.title', { item: workspace.item_one })
+  // Person fields need their choices before the form opens.
+  if (needsPeople && peopleQuery.isPending) {
+    return <MessageDialog title={title} message={t('itemForm.loading')} tone="info" onClose={onClose} />
+  }
+  if (needsPeople && peopleQuery.isError) {
+    return <MessageDialog title={title} message={t('itemForm.loadFailed')} onClose={onClose} />
+  }
+
   return (
     <FormDialog
-      title={item ? t('itemForm.edit.title', { ref: item.reference }) : t('itemForm.create.title', { item: workspace.item_one })}
+      title={title}
       subtitle={t('itemForm.sub')}
       mode={mode}
       sections={sections}

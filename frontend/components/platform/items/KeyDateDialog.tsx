@@ -25,6 +25,7 @@ import { formatDate } from '@/lib/platform/format'
 import type { FormValues, SectionSpec } from '@/lib/platform/forms/types'
 import { lower } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
+import { canChangeKeyDate, headsItemDepartment } from '@/lib/platform/permissions'
 import type { Session } from '@/lib/platform/session/useSession'
 
 export interface KeyDateDialogProps {
@@ -47,12 +48,6 @@ function dateText(iso: string, session: Session): string {
   }
 }
 
-/** Whether the person heads a department that owns a step of the item. */
-function headsHere(session: Session, item: ItemDetail): boolean {
-  const owning = new Set(item.steps.map((s) => s.department_id))
-  return session.departments.some((d) => d.head_person_id === session.me.id && owning.has(d.id))
-}
-
 export function KeyDateDialog({ session, item, keyDateName, onClose, onSaved, onRefused }: KeyDateDialogProps) {
   const keyDate = lower(keyDateName)
   const itemOne = session.workspace.item_one
@@ -61,9 +56,8 @@ export function KeyDateDialog({ session, item, keyDateName, onClose, onSaved, on
     ? t('itemForm.keyDate.subtitle', { ref: item.reference, date: dateText(item.key_date, session) })
     : t('itemForm.keyDate.subtitleNotSet', { ref: item.reference })
 
-  const isAdmin = session.level === 'admin'
-  const mayChange =
-    session.me.status === 'active' && (isAdmin || (session.level !== '1' && session.level !== 'auditor' && headsHere(session, item)))
+  // The same rule as the item page's button (and the API).
+  const mayChange = canChangeKeyDate({ me: session.me, level: session.level, departments: session.departments, item })
   const used = item.key_date_changes
   const limit = item.key_date_change_limit
   const atLimit = limit !== null && used >= limit
@@ -103,23 +97,18 @@ export function KeyDateDialog({ session, item, keyDateName, onClose, onSaved, on
     )
   }
   if (!mayChange) {
+    // A department head who has used up the limit sees the limit; anyone else why they cannot.
+    const limitLock =
+      atLimit &&
+      session.level !== '1' &&
+      session.level !== 'auditor' &&
+      headsItemDepartment(session.me, session.departments, item)
     return (
       <MessageDialog
         title={title}
         subtitle={subtitle}
-        detail={refused}
-        message={t('itemForm.keyDate.notAllowed', { item: itemOne, keyDate })}
-        onClose={onClose}
-      />
-    )
-  }
-  if (atLimit && !isAdmin) {
-    return (
-      <MessageDialog
-        title={title}
-        subtitle={subtitle}
-        detail={t('itemForm.keyDate.limitReached', { count: used })}
-        message={t('itemForm.keyDate.locked', { keyDate })}
+        detail={limitLock ? t('itemForm.keyDate.limitReached', { count: used }) : refused}
+        message={limitLock ? t('itemForm.keyDate.locked', { keyDate }) : t('itemForm.keyDate.notAllowed', { item: itemOne, keyDate })}
         onClose={onClose}
       />
     )

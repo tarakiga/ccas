@@ -126,7 +126,7 @@ const DEPARTMENTS: Department[] = [{ id: 'd1', name: 'Customs', head_person_id: 
 
 type Call = { path: string; method: string; body: unknown }
 
-function serve(item: ItemDetail, reply: (call: Call) => unknown = () => item) {
+function serve(item: ItemDetail, reply: (call: Call) => unknown = () => item, workflow: Workflow = WORKFLOW) {
   const calls: Call[] = []
   apiFetch.mockImplementation(async (path: string, opts: { method?: string; body?: unknown } = {}) => {
     if (opts.method === 'POST' || opts.method === 'PUT') {
@@ -134,7 +134,7 @@ function serve(item: ItemDetail, reply: (call: Call) => unknown = () => item) {
       calls.push(call)
       return reply(call)
     }
-    if (path === '/workspaces/w1/workflow') return WORKFLOW
+    if (path === '/workspaces/w1/workflow') return workflow
     if (path === `/items/${item.id}`) return item
     if (path === '/people') return []
     throw new Error(`unexpected ${path}`)
@@ -201,7 +201,7 @@ test('create posts values and shows toast with owner', async () => {
     body: { branch_id: 'b1', values: { supplier: 'Acme', eta: '2026-12-20' } },
   })
   expect(
-    await screen.findByText('SHP-12 created. It is at the top of the list, and its first step is with Omar Haddad.'),
+    await screen.findByText('SHP-12 created. Its first step is with Omar Haddad.'),
   ).toBeInTheDocument()
   expect(push).toHaveBeenCalledWith('/items/new1')
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -219,6 +219,35 @@ test('create shows the API 422 under its field', async () => {
   await user.click(screen.getByRole('button', { name: 'Create shipment' }))
   expect(await screen.findAllByText('Supplier is required')).not.toHaveLength(0)
   expect(screen.getByLabelText(/Supplier/)).toHaveAttribute('aria-invalid', 'true')
+})
+
+test('waits for people before showing a form with a person field', async () => {
+  const workflow = { ...WORKFLOW, fields: [...WORKFLOW.fields, field('agent', 'Agent', 3, { type: 'person' })] }
+  let release: (people: unknown[]) => void = () => undefined
+  serve(makeItem(), undefined, workflow)
+  const base = apiFetch.getMockImplementation()!
+  apiFetch.mockImplementation((path: string, opts?: unknown) =>
+    path === '/people' ? new Promise((resolve) => (release = resolve)) : base(path, opts),
+  )
+  const { user } = renderForm({ mode: 'create' })
+  await user.click(screen.getByRole('button', { name: 'Open' }))
+  expect(await screen.findByText('Loading the form.')).toBeInTheDocument()
+  expect(screen.queryByLabelText(/Agent/)).not.toBeInTheDocument()
+  release([
+    {
+      id: 'p9',
+      email: 'a@m.test',
+      full_name: 'Amy Agent',
+      role_id: 'r1',
+      branch_id: null,
+      status: 'active',
+      away_from: null,
+      away_until: null,
+      stand_in_person_id: null,
+      successor_person_id: null,
+    },
+  ])
+  expect(await screen.findByRole('option', { name: 'Amy Agent' })).toBeInTheDocument()
 })
 
 test('level 1 cannot use the form', async () => {
@@ -252,6 +281,37 @@ test('edit sends only the changed values and counts them', async () => {
   await waitFor(() => expect(calls).toHaveLength(1))
   expect(calls[0]).toEqual({ path: '/items/item1', method: 'PUT', body: { values: { supplier: 'Beta' } } })
   expect(await screen.findByText('SHP-7 saved. 1 change recorded in the audit trail.')).toBeInTheDocument()
+})
+
+test('edit saves an item whose untouched values break the form limits', async () => {
+  const long = 'x'.repeat(81)
+  const item = makeItem({ values: { supplier: long, eta: '2026-12-20', notes: 'Fragile' } })
+  const calls = serve(item, () => makeItem({ values: { supplier: long, eta: '2026-12-20', notes: 'Handle with care' } }))
+  const { user } = renderForm({ mode: 'edit', item: { id: 'item1' } })
+  await user.click(screen.getByRole('button', { name: 'Open' }))
+  await screen.findByRole('dialog', { name: 'Edit SHP-7' })
+  const notes = screen.getByLabelText(/Notes/)
+  await user.clear(notes)
+  await user.type(notes, 'Handle with care')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(calls).toHaveLength(1))
+  expect(calls[0].body).toEqual({ values: { notes: 'Handle with care' } })
+  expect(await screen.findByText('SHP-7 saved. 1 change recorded in the audit trail.')).toBeInTheDocument()
+})
+
+test('edit saves an item with a stored negative number', async () => {
+  const workflow = { ...WORKFLOW, fields: [...WORKFLOW.fields, field('count', 'Packages', 3, { type: 'number' })] }
+  const item = makeItem({ values: { supplier: 'Acme', eta: '2026-12-20', notes: 'Fragile', count: '-2' } })
+  const calls = serve(item, () => makeItem({ values: { ...item.values, supplier: 'Beta' } }), workflow)
+  const { user } = renderForm({ mode: 'edit', item: { id: 'item1' } })
+  await user.click(screen.getByRole('button', { name: 'Open' }))
+  await screen.findByRole('dialog', { name: 'Edit SHP-7' })
+  const supplier = screen.getByLabelText(/Supplier/)
+  await user.clear(supplier)
+  await user.type(supplier, 'Beta')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(calls).toHaveLength(1))
+  expect(calls[0].body).toEqual({ values: { supplier: 'Beta' } })
 })
 
 test('edit of a closed item is refused', async () => {
