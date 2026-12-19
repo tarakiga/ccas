@@ -37,6 +37,11 @@ export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
 
 const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights, metrics, work, items, item, steps, itemForm, profile, audit, staff)
 
+/** Every message, merged (a copy): for checks over the whole catalogue. */
+export function allMessages(): Catalogue {
+  return { ...catalogue }
+}
+
 const plurals = new Intl.PluralRules('en')
 
 function interpolate(message: string, vars?: MessageVars): string {

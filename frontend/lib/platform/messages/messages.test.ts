@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react'
-import { mergeCatalogues, t, translate, useT } from './index'
+import { allMessages, mergeCatalogues, t, translate, useT } from './index'
 
 const catalogue = mergeCatalogues(
   {
@@ -54,4 +54,10 @@ test('t reads the app catalogue', () => {
 test('useT returns t', () => {
   const { result } = renderHook(() => useT())
   expect(result.current('days.working', { count: 2 })).toBe('2 working days')
+})
+
+test('no message contains an em dash (project rule: rewrite the sentence)', () => {
+  const entries = Object.entries(allMessages())
+  expect(entries.length).toBeGreaterThan(100)
+  expect(entries.filter(([, value]) => value.includes('\u2014')).map(([key]) => key)).toEqual([])
 })
