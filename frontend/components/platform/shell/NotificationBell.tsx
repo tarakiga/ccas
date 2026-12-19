@@ -1,31 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { useQuery } from '@tanstack/react-query'
 import { Bell } from 'lucide-react'
-import { apiFetch } from '@/lib/platform/api/client'
+import { useUnreadAlerts } from '@/lib/platform/api/endpoints/work'
 import { t } from '@/lib/platform/messages'
 import { useSession } from '@/lib/platform/session/useSession'
 import { optionBadgeStyle, usePopover } from './menu'
 import { escalationLabel } from './options'
 
-/** `AlertOut`: one open overdue step the person is alerted about. */
-export interface AlertRow {
-  id: string
-  instance_id: string
-  item_id: string
-  level: number
-  opened_at: string
-  created_at: string
-  acknowledged_at: string | null
-  item_reference: string
-  step_name: string
-  department_name: string
-  owner_name: string | null
-  overdue_days: number
-  branch_id: string
-  acknowledged_by_me: boolean
-}
+export type { AlertRow } from '@/lib/platform/api/endpoints/work'
 
 export const BELL_ROWS = 4
 
@@ -33,12 +16,8 @@ export const BELL_ROWS = 4
 export function NotificationBell() {
   const { workspace, optionByKey } = useSession()
   const menu = usePopover()
-  const query = useQuery({
-    // Under ['ws', id] so acknowledging anywhere in the workspace refreshes it.
-    queryKey: ['ws', workspace.id, 'alerts', 'unread'],
-    queryFn: () =>
-      apiFetch<AlertRow[]>('/alerts', { query: { workspace_id: workspace.id, unread_only: true } }),
-  })
+  // Under ['ws', id] so acknowledging anywhere in the workspace refreshes it.
+  const query = useUnreadAlerts(workspace.id)
   const alerts = query.data ?? []
   const count = alerts.length
   const top = [...alerts].sort((a, b) => b.overdue_days - a.overdue_days).slice(0, BELL_ROWS)
