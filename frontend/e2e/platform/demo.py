@@ -3,6 +3,7 @@ backend's Python; needs ``PLATFORM_OWNER_DATABASE_URL``.
 
     python <path>/demo.py people demo   # after the seed: its people as JSON, for the fixtures
     python <path>/demo.py remove demo   # after the tests: delete the organisation again
+                                        # (only on platform_test, or with DEBUG on)
 
 The people come from the database the seed wrote, so the tests use exactly the addresses the
 seed module defines and never hardcode their own. ``remove`` leaves the shared test database
@@ -15,6 +16,7 @@ import os
 import sys
 
 from sqlalchemy import create_engine, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 sys.path.insert(0, os.getcwd())
@@ -26,8 +28,26 @@ from app.platform.tenancy.models import Organisation  # noqa: E402
 from app.platform.tenancy.rls import set_tenant  # noqa: E402
 
 
+TEST_DATABASE = "platform_test"
+
+
+def _may_remove(url: str) -> bool:
+    """Deleting an organisation is for the test database, or a database run with DEBUG on."""
+    if make_url(url).database == TEST_DATABASE:
+        return True
+    from app.config import settings  # lazy: needs the app's environment variables
+
+    return bool(settings.DEBUG)
+
+
 def remove(subdomain: str) -> int:
-    engine = create_engine(os.environ["PLATFORM_OWNER_DATABASE_URL"])
+    url = os.environ["PLATFORM_OWNER_DATABASE_URL"]
+    if not _may_remove(url):
+        print(f"Refusing to remove '{subdomain}': the database is not '{TEST_DATABASE}' and DEBUG "
+              "is off. This deletes an organisation and its audit trail; it is for test and demo "
+              "databases only.", file=sys.stderr)
+        return 1
+    engine = create_engine(url)
     try:
         with Session(engine) as s:
             seed.delete_organisation(s, subdomain)

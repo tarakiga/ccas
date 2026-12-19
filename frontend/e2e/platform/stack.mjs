@@ -183,11 +183,10 @@ export default async function globalSetup() {
   run('Seed', py, ['-m', 'app.platform.seed', '--subdomain', SUBDOMAIN, '--reset', '--force'], backendOpts)
   const demo = path.join(here, 'demo.py')
   const removeDemo = () => run('Removing the demo organisation', py, [demo, 'remove', SUBDOMAIN], backendOpts)
-  const people = run('Listing the seeded people', py, [demo, 'people', SUBDOMAIN], backendOpts)
-  writeFileSync(path.join(stackDir, 'people.json'), people)
-
   const started = []
   try {
+    const people = run('Listing the seeded people', py, [demo, 'people', SUBDOMAIN], backendOpts)
+    writeFileSync(path.join(stackDir, 'people.json'), people)
     const api = start('api', py, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(API_PORT)], backendOpts)
     started.push(api)
     const nextBin = path.join(frontendDir, 'node_modules', 'next', 'dist', 'bin', 'next')
@@ -206,8 +205,13 @@ export default async function globalSetup() {
       await get(WEB_PORT, page, { Host: `${HOST}:${WEB_PORT}` })
     }
   } catch (error) {
-    started.forEach(stop)
-    removeDemo()
+    // Clean up, but never let a cleanup failure hide why the setup failed.
+    try {
+      started.forEach(stop)
+      removeDemo()
+    } catch (cleanupError) {
+      console.error('Cleaning up after a failed setup also failed:', cleanupError)
+    }
     throw error
   }
 

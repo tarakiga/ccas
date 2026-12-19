@@ -179,7 +179,9 @@ after the other, not at the same time. The seed checks emails across all organis
 a `demo` organisation is in that database the backend's own seed tests fail. The end-to-end run
 removes it when it finishes; after seeding `demo` by hand (section 4, or above), remove it before
 running the backend suite, from `backend/` with the same environment as the seed:
-`python ../frontend/e2e/platform/demo.py remove demo`.
+`python ../frontend/e2e/platform/demo.py remove demo`. It deletes the organisation and its audit
+trail, so it refuses (exit code 1) unless the database in `PLATFORM_OWNER_DATABASE_URL` is
+`platform_test` or `DEBUG` is on.
 
 ## 6. Deployment prerequisites
 
