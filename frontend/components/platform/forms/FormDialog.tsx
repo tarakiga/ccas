@@ -1,7 +1,7 @@
 'use client'
 
 import { Check } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/platform/api/client'
@@ -26,6 +26,8 @@ export interface FormDialogProps {
   /** The verb on the save button, such as "Create item". */
   ctaLabel: string
   footNote?: string
+  /** Shown above the fields, under the error summary: notices and controls that are not fields. */
+  intro?: ReactNode
   /** Saves the values. Reject with an `ApiError` to show the API's reply in place. */
   onSubmit: (values: FormValues) => Promise<void>
   onClose: () => void
@@ -82,6 +84,7 @@ export function FormDialog({
   initial,
   ctaLabel,
   footNote,
+  intro,
   onSubmit,
   onClose,
   today: todayProp,
@@ -334,15 +337,21 @@ export function FormDialog({
 
   function renderSection(section: SectionSpec, withHeadingRef: boolean) {
     return (
-      <section key={section.id} aria-labelledby={`${formId}-${section.id}-title`} className="space-y-3">
-        <h3
-          id={`${formId}-${section.id}-title`}
-          ref={withHeadingRef ? headingRef : undefined}
-          tabIndex={withHeadingRef ? -1 : undefined}
-          className="text-base font-semibold text-slate-900 focus:outline-none"
-        >
-          {section.title}
-        </h3>
+      <section
+        key={section.id}
+        aria-labelledby={section.title ? `${formId}-${section.id}-title` : undefined}
+        className="space-y-3"
+      >
+        {section.title ? (
+          <h3
+            id={`${formId}-${section.id}-title`}
+            ref={withHeadingRef ? headingRef : undefined}
+            tabIndex={withHeadingRef ? -1 : undefined}
+            className="text-base font-semibold text-slate-900 focus:outline-none"
+          >
+            {section.title}
+          </h3>
+        ) : null}
         {renderFields(section)}
       </section>
     )
@@ -565,6 +574,7 @@ export function FormDialog({
           failure={summaryShown ? failure : null}
           onSelect={(name) => goToError({ [name]: errors[name] })}
         />
+        {intro ? <div className="mb-4 space-y-3">{intro}</div> : null}
         {body}
       </form>
     </Dialog>

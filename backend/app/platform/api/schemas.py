@@ -349,6 +349,7 @@ class StepFieldOut(BaseModel):
     type: str
     option_list_id: uuid.UUID | None
     position: int
+    required: bool = False
 
 
 StepInstanceOut.model_rebuild()
@@ -431,6 +432,8 @@ class CompleteIn(_In):
 class SkipIn(_In):
     lock_version: int
     on_behalf_reason: str | None = None
+    # Why the optional step is skipped (required, checked by the route); kept in the audit entry.
+    reason: str | None = None
 
 
 class ReasonIn(_In):

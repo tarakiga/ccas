@@ -22,6 +22,8 @@ export type FieldSpec = {
   hint?: string
   placeholder?: string
   readOnlyText?: string
+  /** The message when a required field is left blank, for labels that read badly inside "Enter the {label}." */
+  missingMessage?: string
   /** The native `autocomplete` value. Defaults to `email` for email fields and `off` otherwise. */
   autoComplete?: string
 }

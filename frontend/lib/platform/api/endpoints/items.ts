@@ -115,6 +115,8 @@ export interface StepField {
   type: string
   option_list_id: string | null
   position: number
+  /** Whether completing the step needs a value (absent from replies before Task 17). */
+  required?: boolean
 }
 
 /**

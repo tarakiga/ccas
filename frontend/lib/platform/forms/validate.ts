@@ -42,6 +42,7 @@ export function lower(label: string): string {
 }
 
 function missingMessage(f: FieldSpec): string {
+  if (f.missingMessage) return f.missingMessage
   const label = lower(f.label)
   switch (f.type) {
     case 'select':

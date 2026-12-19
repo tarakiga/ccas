@@ -128,6 +128,11 @@ def _reason(reason: str | None, *, required: bool = True) -> str | None:
     return text
 
 
+def check_reason(reason: str | None) -> str:
+    """A required reason, trimmed, else a 422 on ``reason`` (blank, or too long)."""
+    return _reason(reason)
+
+
 def _name(s: Session, person_id: uuid.UUID | None) -> str | None:
     person = s.get(Person, person_id) if person_id else None
     return person.full_name if person else None

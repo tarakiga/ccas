@@ -57,7 +57,8 @@ def instance_out(
         stage_key=stage.key, stage_name=stage.name, stage_position=stage.position,
         fields=[
             sc.StepFieldOut(key=f.key, label=f.label, type=f.type,
-                            option_list_id=f.option_list_id, position=f.position)
+                            option_list_id=f.option_list_id, position=f.position,
+                            required=f.required)
             for f in ctx.fields.get(step.id, [])
         ],
         owner_name=ctx.owner_names.get(inst.owner_person_id),
@@ -222,9 +223,10 @@ def skip(
     instance_id: uuid.UUID, body: sc.SkipIn, person: Person = Depends(WORKER),
     s: Session = Depends(tenant_session),
 ):
+    reason = manage.check_reason(body.reason)
     opened = complete_step(
         s, actor_person=person, instance_id=instance_id, lock_version=body.lock_version,
-        values={}, on_behalf_reason=body.on_behalf_reason, skip=True,
+        values={}, on_behalf_reason=body.on_behalf_reason, skip=True, note=reason,
     )
     return sc.OpenedOut(opened=instances_out(s, opened))
 
