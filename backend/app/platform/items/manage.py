@@ -591,7 +591,11 @@ def edit_item(s: Session, *, actor: Actor, item_id: uuid.UUID, values: dict) -> 
     ]
     keys = {f.key for f in editable}
     current = {k: v for k, v in (item.values or {}).items() if k in keys}
-    cleaned = validate_values(s, editable, {**current, **values}, on_create=False)
+    # Unchanged values are kept as stored (see ``validate_values``), so only what the
+    # edit changes is checked and compared for the audit entry.
+    cleaned = validate_values(
+        s, editable, {**current, **values}, on_create=False, stored=current
+    )
     changes = [
         (f.label, current.get(f.key), cleaned.get(f.key))
         for f in editable if current.get(f.key) != cleaned.get(f.key)

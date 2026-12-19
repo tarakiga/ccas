@@ -16,6 +16,7 @@ import { FormDialog } from '@/components/platform/forms/FormDialog'
 import { SegmentedControl } from '@/components/platform/ui/SegmentedControl'
 import type { ItemStep, StepField } from '@/lib/platform/api/endpoints/items'
 import { completeStep, MAX_REASON, skipStep, usePeople, type CompleteBody, type Opened, type SkipBody } from '@/lib/platform/api/endpoints/steps'
+import { LONG_TEXT_MAX, NUMBER_MIN, TEXT_MAX } from '@/lib/platform/forms/limits'
 import type { FieldSpec, FormValues, SectionSpec } from '@/lib/platform/forms/types'
 import { todayIso } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
@@ -42,18 +43,21 @@ const CONFIRM_FIELDS = new Set(['done_on', 'delay_reason_value_id', 'on_behalf_r
 
 type PersonOption = { value: string; label: string }
 
-/** A completion field as a form field, or null when this dialog has no input for its type. */
+/**
+ * A completion field as a form field, or null when this dialog has no input for
+ * its type. The limits are the item form's (the API checks the same ones).
+ */
 function fieldSpec(field: StepField, session: Session, people: PersonOption[]): FieldSpec | null {
   const base = { name: valueName(field.key), label: field.label, required: field.required ?? false }
   switch (field.type) {
     case 'text':
-      return { ...base, type: 'text' }
+      return { ...base, type: 'text', maxLength: TEXT_MAX }
     case 'long_text':
-      return { ...base, type: 'textarea' }
+      return { ...base, type: 'textarea', maxLength: LONG_TEXT_MAX }
     case 'number':
-      return { ...base, type: 'number' }
+      return { ...base, type: 'number', min: NUMBER_MIN }
     case 'money':
-      return { ...base, type: 'money' }
+      return { ...base, type: 'money', min: NUMBER_MIN }
     case 'date':
       return { ...base, type: 'date' }
     case 'option': {

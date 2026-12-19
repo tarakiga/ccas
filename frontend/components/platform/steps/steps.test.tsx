@@ -669,3 +669,28 @@ test('toast names the role queue when the next step has no owner', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('Deliver can now start, owned by the Driver queue.')
   await act(async () => undefined)
 })
+
+test('completion fields have the item form limits: text length and 0 or more', async () => {
+  const item = makeItem({
+    fields: [
+      { key: 'permit', label: 'Permit number', type: 'text', option_list_id: null, position: 0, required: false },
+      { key: 'remarks', label: 'Remarks', type: 'long_text', option_list_id: null, position: 1, required: false },
+      { key: 'count', label: 'Packages', type: 'number', option_list_id: null, position: 2, required: false },
+      { key: 'fee', label: 'Fee', type: 'money', option_list_id: null, position: 3, required: false },
+    ],
+  })
+  const api = serve(item)
+  await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
+  const dialog = await findDialog('Complete step')
+  await userEvent.click(within(dialog).getByLabelText(/Permit number/))
+  await userEvent.paste('x'.repeat(81))
+  await userEvent.click(within(dialog).getByLabelText(/Remarks/))
+  await userEvent.paste('y'.repeat(2001))
+  await userEvent.type(within(dialog).getByLabelText(/Packages/), '-1')
+  await userEvent.type(within(dialog).getByLabelText(/Fee/), '-2')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
+  expect((await within(dialog).findAllByText('Enter 0 or more.')).length).toBeGreaterThan(1)
+  expect(within(dialog).getAllByText('Keep this to 80 characters or fewer.').length).toBeGreaterThan(0)
+  expect(within(dialog).getAllByText('Keep this to 2000 characters or fewer.').length).toBeGreaterThan(0)
+  expect(api.posts).toHaveLength(0)
+})

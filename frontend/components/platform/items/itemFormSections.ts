@@ -21,6 +21,7 @@
  */
 import type { WorkflowField } from '@/lib/platform/api/endpoints/items'
 import type { Branch, OptionList, Workspace } from '@/lib/platform/api/types'
+import { LONG_TEXT_MAX, NUMBER_MIN, TEXT_MAX } from '@/lib/platform/forms/limits'
 import type { FieldOption, FieldSpec, SectionSpec } from '@/lib/platform/forms/types'
 import { lower } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
@@ -39,8 +40,6 @@ export const valueName = (key: string) => `${PREFIX}${key}`
 /** The item field key for a form name, or null for the reference and the branch. */
 export const keyOf = (name: string) => (name.startsWith(PREFIX) ? name.slice(PREFIX.length) : null)
 
-/** The inventory's text limit (§7). */
-export const TEXT_MAX = 80
 
 export interface ItemFormContext {
   mode: 'create' | 'edit'
@@ -82,10 +81,10 @@ export function branchOptions(branches: Branch[], workspace: Workspace): FieldOp
 }
 
 /** An item field as a form field, or null when the form has no input for its type (line items, documents). */
-/** On edit: the stored text is longer than the form allows. */
-function storedTooLong(f: WorkflowField, ctx: ItemFormContext): boolean {
+/** On edit: the stored text is longer than `max`. */
+function storedTooLong(f: WorkflowField, ctx: ItemFormContext, max: number): boolean {
   const stored = ctx.mode === 'edit' ? ctx.item?.values?.[f.key] : undefined
-  return typeof stored === 'string' && stored.length > TEXT_MAX
+  return typeof stored === 'string' && stored.length > max
 }
 
 /** On edit: the stored number is below the form's minimum of 0. */
@@ -112,16 +111,16 @@ function fieldSpec(f: WorkflowField, ctx: ItemFormContext): FieldSpec | null {
   }
   switch (f.type) {
     case 'text':
-      return { ...base, type: 'text', maxLength: storedTooLong(f, ctx) ? undefined : TEXT_MAX }
+      return { ...base, type: 'text', maxLength: storedTooLong(f, ctx, TEXT_MAX) ? undefined : TEXT_MAX }
     case 'long_text':
-      return { ...base, type: 'textarea' }
+      return { ...base, type: 'textarea', maxLength: storedTooLong(f, ctx, LONG_TEXT_MAX) ? undefined : LONG_TEXT_MAX }
     case 'number':
-      return { ...base, type: 'number', min: storedNegative(f, ctx) ? undefined : 0 }
+      return { ...base, type: 'number', min: storedNegative(f, ctx) ? undefined : NUMBER_MIN }
     case 'money':
       return {
         ...base,
         type: 'money',
-        min: storedNegative(f, ctx) ? undefined : 0,
+        min: storedNegative(f, ctx) ? undefined : NUMBER_MIN,
         label: ctx.currency ? t('itemForm.money', { label: f.label, currency: ctx.currency }) : f.label,
       }
     case 'date':

@@ -15,7 +15,7 @@ from app.main import app
 from app.platform.api import staff as staff_api
 from app.platform.audit.models import AuditEntry
 from app.platform.audit.service import Actor, record
-from app.platform.items.models import ITEM_UPDATED_ACTION, StepInstance
+from app.platform.items.models import ITEM_UPDATED_ACTION, Item, StepInstance
 from app.platform.org.models import Person, Role
 from app.platform.staff.identity_provider import (
     Auth0IdentityProvider,
@@ -333,3 +333,72 @@ def test_auth0_password_reset_request_shape():
         down.send_password_reset("pat@northwind.test")
     # The error (which is logged) never carries the email address.
     assert "pat@northwind.test" not in str(caught.value)
+
+
+# --- limits on create and edit (changed values only) ------------------------------------------
+
+
+def test_create_refuses_long_text_with_a_keyed_422(client, seed):
+    org = seed()
+    body = _item_body(org)
+    body["values"]["summary"] = "x" * 81
+    r = call(client, "POST", f"/workspaces/{org.ws.id}/items", sub=org.sub,
+             token=token_for(client, org.admin), json=body)
+    assert r.status_code == 422
+    assert r.json() == {"errors": {"summary": "Keep this to 80 characters or fewer"}}
+
+
+def test_edit_refuses_a_changed_value_past_the_limit(client, seed, app_engine):
+    org = seed()
+    item = _create(client, org)
+    r = _edit(client, org, org.admin, item["id"], {"summary": "x" * 81})
+    assert r.status_code == 422
+    assert r.json() == {"errors": {"summary": "Keep this to 80 characters or fewer"}}
+
+
+def _store(app_engine, org, item_id, **values) -> None:
+    """Write item values directly, as data stored before a limit or an archive."""
+    with Session(app_engine) as s:
+        set_tenant(s, org.org.id)
+        item = s.get(Item, uuid.UUID(item_id))
+        item.values = {**item.values, **values}
+        s.commit()
+
+
+def test_edit_passes_while_another_stored_value_is_out_of_limit(client, seed, app_engine):
+    org = seed()
+    item = _create(client, org)
+    long_summary = "x" * 120
+    _store(app_engine, org, item["id"], summary=long_summary)
+
+    admin = token_for(client, org.admin)
+    lists = call(client, "GET", "/option-lists", sub=org.sub, token=admin).json()
+    priorities = next(ol for ol in lists if ol["name"] == "Priorities")
+    low, normal = priorities["values"][0], priorities["values"][1]
+    r = _edit(client, org, org.admin, item["id"], {"priority": low["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["summary"] == long_summary
+
+    # An archived stored option does not block editing another field either.
+    r = call(client, "POST", f"/option-values/{low['id']}/archive", sub=org.sub, token=admin)
+    assert r.status_code == 200, r.text
+    r = _edit(client, org, org.admin, item["id"], {"summary": "Short again"})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["priority"] == low["id"]
+    entries = _entries(app_engine, org, item["id"], ITEM_UPDATED_ACTION)
+    assert [e.changes for e in entries if e.changes[0]["field"] == "Summary"] == [
+        [{"field": "Summary", "before": long_summary, "after": "Short again"}]
+    ]
+    r = _edit(client, org, org.admin, item["id"], {"priority": normal["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["priority"] == normal["id"]
+
+
+def test_edit_resending_every_stored_value_writes_no_audit(client, seed, app_engine):
+    """Values equal to the stored ones are kept as stored: no phantom change."""
+    org = seed()
+    item = _create(client, org)
+    values = {k: v for k, v in item["values"].items() if k != "needed_by"}
+    r = _edit(client, org, org.admin, item["id"], values)
+    assert r.status_code == 200, r.text
+    assert _entries(app_engine, org, item["id"], ITEM_UPDATED_ACTION) == []

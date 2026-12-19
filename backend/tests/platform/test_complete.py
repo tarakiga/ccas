@@ -408,3 +408,11 @@ def test_completion_date_before_the_step_opened_is_refused(db, item, operator):
         _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
     assert "done_on" in exc.value.errors
     _complete(db, operator, _inst(db, item, "first"), done_on=TODAY)
+
+
+def test_completion_fields_have_the_item_form_limits(db, item, operator):
+    with pytest.raises(ValidationFailed) as exc:
+        _complete(db, operator, _inst(db, item, "first"), values={"note": "x" * 81, "count": -1})
+    assert exc.value.errors == {
+        "note": "Keep this to 80 characters or fewer", "count": "Enter 0 or more",
+    }

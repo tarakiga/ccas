@@ -163,21 +163,27 @@ test('numbers, people, yes or no and long text map to their inputs', () => {
   expect(byName(sections, valueName('count'))).toMatchObject({ type: 'number', min: 0 })
   expect(byName(sections, valueName('agent'))).toMatchObject({ type: 'select', options: [{ value: 'p1', label: 'Amy' }] })
   expect(byName(sections, valueName('insured'))?.type).toBe('yesno')
-  expect(byName(sections, valueName('remarks'))?.type).toBe('textarea')
+  expect(byName(sections, valueName('remarks'))).toMatchObject({ type: 'textarea', maxLength: 2000 })
   // Line items have no input on this form yet.
   expect(byName(sections, valueName('lines'))).toBeUndefined()
 })
 
 test('edit keeps stored values that break the form limits', () => {
-  const fields = [field('supplier', 'Supplier', 0), field('count', 'Packages', 1, { type: 'number' }), field('ok', 'Other', 2)]
+  const fields = [
+    field('supplier', 'Supplier', 0),
+    field('count', 'Packages', 1, { type: 'number' }),
+    field('ok', 'Other', 2),
+    field('remarks', 'Remarks', 3, { type: 'long_text' }),
+  ]
   const item = {
     reference: 'SHP-7',
     branch_id: 'b1',
     key_date: null,
-    values: { supplier: 'x'.repeat(81), count: '-2', ok: 'fine' },
+    values: { supplier: 'x'.repeat(81), count: '-2', ok: 'fine', remarks: 'y'.repeat(2001) },
   }
   const edit = itemFormSections(fields, ctx({ mode: 'edit', item }))
   expect(byName(edit, valueName('supplier'))?.maxLength).toBeUndefined()
+  expect(byName(edit, valueName('remarks'))?.maxLength).toBeUndefined()
   expect(byName(edit, valueName('count'))?.min).toBeUndefined()
   // Values within the limits keep them, so a new value is still checked.
   expect(byName(edit, valueName('ok'))?.maxLength).toBe(80)
