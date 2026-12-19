@@ -121,7 +121,8 @@ export function CompleteDialog({ ctx, initialMode }: { ctx: StepDialogContext; i
   const canSkip = actions.skip && step.optional
   const [mode, setMode] = useState<CompleteMode>(initialMode === 'skip' && canSkip ? 'skip' : 'complete')
   const onBehalf = actions.complete === 'on_behalf'
-  // Ruling R7: level 1 completes as of today, never backdated and never on behalf.
+  // Ruling R7: level 1 completes as of today, never backdated and never on behalf
+  // (the API refuses any other date from level 1), so the date field is hidden.
   const showDate = session.level !== '1'
   const overdue = step.overdue_days > 0
   // The API checks dates against today in the organisation's time zone, not the browser's.

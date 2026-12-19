@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.platform.org.models import Department, Role
 from app.platform.tenancy.rls import set_tenant
+from app.platform.items.models import StepInstance
 from app.platform.workflow.models import Step
 from tests.platform.test_api import (  # noqa: F401
     _add_person,
@@ -149,30 +150,99 @@ def test_level_1_owner_cannot_mark_waiting(client, setup):
     assert r.status_code == 403, r.text
 
 
-def test_level_1_owner_still_completes_and_skips(client, setup, app_engine):
-    # The level 1 person may own the step as its department head; the admin assigns it.
-    setup.make_head(setup.one)
+def _optional_checked(app_engine, setup) -> None:
     with Session(app_engine) as s:
         set_tenant(s, setup.org.org.id)
         s.execute(update(Step).where(Step.key == "checked").values(optional=True))
         s.commit()
-    st = setup.step("submitted")
+
+
+def _assign_to_one(client, setup, key: str) -> dict:
+    """The admin assigns the step to the level 1 person (who may own it as head for the
+    moment), then the level 2 person becomes head again: from here the level 1 person is
+    owner only, neither head nor role holder."""
+    setup.make_head(setup.one)
+    st = setup.step(key)
     r = call(client, "POST", f"/steps/{st['instance_id']}/reassign", sub=setup.org.sub,
              token=setup.admin, json={"to_person_id": str(setup.one.id), "reason": "Cover"})
     assert r.status_code == 200, r.text
-    st = setup.step("submitted")
+    setup.make_head(setup.two)
+    st = setup.step(key)
     assert st["owner_person_id"] == str(setup.one.id)
+    return st
+
+
+def test_level_1_owner_still_completes_and_skips(client, setup, app_engine):
+    _optional_checked(app_engine, setup)
+    st = _assign_to_one(client, setup, "submitted")
     r = call(client, "POST", f"/steps/{st['instance_id']}/complete", sub=setup.org.sub,
              token=setup.tokens["1"], json={"lock_version": st["lock_version"], "values": {}})
     assert r.status_code == 200, r.text
 
-    st = setup.step("checked")
-    r = call(client, "POST", f"/steps/{st['instance_id']}/reassign", sub=setup.org.sub,
-             token=setup.admin, json={"to_person_id": str(setup.one.id), "reason": "Cover"})
-    assert r.status_code == 200, r.text
-    st = setup.step("checked")
+    st = _assign_to_one(client, setup, "checked")
     r = call(client, "POST", f"/steps/{st['instance_id']}/skip", sub=setup.org.sub,
              token=setup.tokens["1"],
              json={"lock_version": st["lock_version"], "reason": "Not needed here"})
     assert r.status_code == 200, r.text
     assert setup.step("checked")["status"] == "skipped"
+
+
+def test_level_1_department_head_cannot_complete_or_skip(client, setup, app_engine):
+    """Heading the department is not enough at level 1 (R7): owner or role holder only."""
+    _optional_checked(app_engine, setup)
+    setup.make_head(setup.one)
+    st = setup.step("submitted")
+    assert st["owner_person_id"] != str(setup.one.id)
+    r = call(client, "POST", f"/steps/{st['instance_id']}/complete", sub=setup.org.sub,
+             token=setup.tokens["1"], json={"lock_version": st["lock_version"], "values": {}})
+    assert r.status_code == 403, r.text
+
+    # The next step opens with someone else as owner, then the level 1 person heads it.
+    setup.make_head(setup.two)
+    _finish_submitted(client, setup)
+    setup.make_head(setup.one)
+    st = setup.step("checked")
+    assert st["owner_person_id"] != str(setup.one.id)
+    r = call(client, "POST", f"/steps/{st['instance_id']}/skip", sub=setup.org.sub,
+             token=setup.tokens["1"],
+             json={"lock_version": st["lock_version"], "reason": "Not needed here"})
+    assert r.status_code == 403, r.text
+    assert setup.step("checked")["status"] == "open"
+
+
+def _yesterday() -> str:
+    return (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+
+
+def _backdate_item(client, setup, app_engine) -> None:
+    """The step started two days back, so yesterday is a valid completion date."""
+    st = setup.step("submitted")
+    with Session(app_engine) as s:
+        set_tenant(s, setup.org.org.id)
+        s.execute(
+            update(StepInstance).where(StepInstance.id == st["instance_id"])
+            .values(opened_at=datetime.now(timezone.utc) - timedelta(days=2))
+        )
+        s.commit()
+
+
+def test_level_1_owner_cannot_backdate(client, setup, app_engine):
+    _backdate_item(client, setup, app_engine)
+    st = _assign_to_one(client, setup, "submitted")
+    r = call(client, "POST", f"/steps/{st['instance_id']}/complete", sub=setup.org.sub,
+             token=setup.tokens["1"], json={"lock_version": st["lock_version"], "values": {},
+                                            "done_on": _yesterday()})
+    assert r.status_code == 403, r.text
+    assert setup.step("submitted")["status"] == "open"
+
+
+def test_level_2_head_may_backdate(client, setup, app_engine):
+    _backdate_item(client, setup, app_engine)
+    setup.make_head(setup.two)
+    st = setup.step("submitted")
+    r = call(client, "POST", f"/steps/{st['instance_id']}/complete", sub=setup.org.sub,
+             token=setup.tokens["2"], json={"lock_version": st["lock_version"], "values": {},
+                                            "done_on": _yesterday()})
+    assert r.status_code == 200, r.text
+    done = setup.step("submitted")
+    assert (done["status"], done["done_on"], done["backdated"]) == ("done", _yesterday(), True)

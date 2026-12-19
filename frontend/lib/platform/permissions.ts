@@ -4,10 +4,12 @@
  * are shown in place.
  *
  * Level 1 (ruling R7): completes, or skips an optional step, as the current
- * owner or a holder of the step's role at the item's branch, and acknowledges
- * their own alerts. Nothing else changes data: the API refuses level 1 on key
- * date, reassign, reopen, send back and waiting (`require("2")` in
- * `backend/app/platform/api/items.py`), and on creating and editing items.
+ * owner or a holder of the step's role at the item's branch (never as
+ * department head), as of today only (never backdated), and acknowledges their
+ * own alerts. The API holds the same rule: `complete.py` refuses a level 1
+ * department head and any other date, and `require("2")` in
+ * `backend/app/platform/api/items.py` refuses level 1 on key date, reassign,
+ * reopen, send back and waiting, as it does on creating and editing items.
  */
 import type { Department, Me, Step, StepInstance } from './api/types'
 
@@ -71,7 +73,7 @@ const FINISHED = new Set(['done', 'skipped'])
  * - Complete (and skip, for an optional step) needs an open step that no
  *   module completes. `own` for the current owner, a holder of the owner or
  *   alternate role (at the item's branch or all branches) or the department
- *   head; `on_behalf` for an admin who is none of those.
+ *   head (from level 2); `on_behalf` for an admin who is none of those.
  * - Reassign and send back need a step in progress (open or waiting); reopen
  *   needs a finished step that is not automatic. All three are for the
  *   department head or an admin.
@@ -108,10 +110,10 @@ export function stepActions(ctx: StepActionContext): StepActions {
   }
 
   if (level === '1') {
-    // Ruling R7: level 1 may complete, or skip an optional step, only as the
-    // current owner or a holder of the step's role at the item's branch. The
-    // API refuses level 1 on waiting, send back, reassign and reopen (level 2
-    // and above), even as department head or current owner, so none is shown.
+    // Ruling R7, as the API: level 1 may complete, or skip an optional step,
+    // only as the current owner or a holder of the step's role at the item's
+    // branch, not as department head. The API refuses level 1 on waiting, send
+    // back, reassign and reopen (level 2 and above), so none is shown.
     const own = complete !== null && (isOwner || holdsRole) ? 'own' : null
     return { ...none, complete: own, skip: own !== null && step.optional }
   }

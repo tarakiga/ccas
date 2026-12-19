@@ -4,10 +4,12 @@ Who may complete:
 - the instance's current owner;
 - an active person holding the step's owner or alternate role whose branch is
   the item's branch or all branches;
-- the head of the step's department;
+- the head of the step's department, from level 2 (ruling R7: level 1
+  completes only as owner or role holder);
 - a person at level ``admin`` who is none of those, only with a non-empty
   ``on_behalf_reason`` (stored on the instance and in the audit entry).
-Anyone else, and any deactivated person, is refused.
+Anyone else, and any deactivated person, is refused. Level 1 completes as of
+today only: any other ``done_on`` is refused (403).
 
 The status change is one conditional UPDATE guarded by ``lock_version`` and
 ``status = 'open'``; zero rows means someone else got there first
@@ -81,12 +83,13 @@ def _on_behalf_reason(
     """None when ``actor`` may complete in their own right, else the checked reason."""
     if actor.status != "active":
         raise Forbidden("deactivated people cannot complete steps")
-    if inst.owner_person_id == actor.id:
+    if inst.owner_person_id == actor.id or holds_step_role(actor, step, item):
         return None
-    if holds_step_role(actor, step, item) or is_department_head(s, actor, step):
+    level = _level_of(s, actor)
+    # Ruling R7: level 1 completes only as owner or role holder, never as head.
+    if level != "1" and is_department_head(s, actor, step):
         return None
-    role = s.get(Role, actor.role_id)
-    if role is None or role.level != "admin":
+    if level != "admin":
         raise Forbidden("you cannot complete this step")
     if reason is None or not reason.strip():
         raise ValidationFailed(
@@ -95,6 +98,11 @@ def _on_behalf_reason(
     if len(reason.strip()) > MAX_REASON:
         raise ValidationFailed({"on_behalf_reason": f"Keep the reason under {MAX_REASON} characters"})
     return reason.strip()
+
+
+def _level_of(s: Session, person: Person) -> str | None:
+    role = s.get(Role, person.role_id)
+    return role.level if role is not None else None
 
 
 def _delay_reason_label(s: Session, value_id) -> str | None:
@@ -171,6 +179,9 @@ def complete_step(
     cal = calendar_for(s, item.organisation_id)
     today = local_date(cal, now)
     done_on = done_on or today
+    if done_on != today and _level_of(s, actor) == "1":
+        # Ruling R7: level 1 completes as of today, never backdated.
+        raise Forbidden("your role cannot set the completion date")
     if done_on > today:
         raise ValidationFailed({"done_on": "The completion date cannot be in the future"})
     if inst.opened_at is not None and done_on < local_date(cal, inst.opened_at):
