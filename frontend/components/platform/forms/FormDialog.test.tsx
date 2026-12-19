@@ -336,6 +336,17 @@ describe('FormDialog dismissal', () => {
     expect(props.onClose).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   })
+
+  it('the header close button does nothing while submitting, so a late refusal stays visible', async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn(() => new Promise<void>(() => undefined))
+    const props = renderForm({ sections: SHORT, ctaLabel: 'Save', initial: { name: 'Acme', qty: '3' }, onSubmit })
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
 })
 
 const ZONE: SectionSpec[] = [

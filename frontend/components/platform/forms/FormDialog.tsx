@@ -605,7 +605,10 @@ export function FormDialog({
       open
       title={title}
       subtitle={subtitle}
-      onClose={onClose}
+      // The header X waits like Cancel does: closing mid-request would hide a refusal.
+      onClose={() => {
+        if (!submittingRef.current) onClose()
+      }}
       footer={footer}
       size={plan.mode === 'one' ? 'md' : 'wide'}
       dismissOnBackdrop={canDismiss}
