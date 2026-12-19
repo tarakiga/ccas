@@ -43,12 +43,22 @@ const STATUS_INDEX = { open: 0, atRisk: 1, delayed: 2, done: 3, cancelled: 4 } a
 const STATUS_DEFAULT_COLOURS = ['#3B82F6', '#F59E0B', '#EF4444', '#10B981', '#6B7280']
 export type StatusKey = keyof typeof STATUS_INDEX
 
-function statusKey(row: Pick<ItemRow, 'status' | 'days_late' | 'risk'>): StatusKey {
-  if (row.status === 'done') return 'done'
-  if (row.status === 'cancelled') return 'cancelled'
-  if (row.days_late > 0) return 'delayed'
-  if (row.risk === 'high' || row.risk === 'critical') return 'atRisk'
-  return 'open'
+/**
+ * Which `item_status` entry an item shows. The API works out `display_status`
+ * with the same rule as the list's `due` filter; no status is derived here
+ * from risk or days late. A closed item reads as completed or cancelled.
+ */
+function statusKey(row: Pick<ItemRow, 'status' | 'display_status'>): StatusKey {
+  switch (row.display_status) {
+    case 'overdue':
+      return 'delayed'
+    case 'at_risk':
+      return 'atRisk'
+    case 'closed':
+      return row.status === 'cancelled' ? 'cancelled' : 'done'
+    default:
+      return 'open'
+  }
 }
 
 /** The label and colour of one item status, from the `item_status` list. */
@@ -74,7 +84,7 @@ export function riskLabel(optionByKey: Lookup, risk: ItemRow['risk']): OptionLab
 }
 
 /** The item's status badge, from the `item_status` list. */
-export function itemStatusLabel(optionByKey: Lookup, row: Pick<ItemRow, 'status' | 'days_late' | 'risk'>): OptionLabel {
+export function itemStatusLabel(optionByKey: Lookup, row: Pick<ItemRow, 'status' | 'display_status'>): OptionLabel {
   const key = statusKey(row)
   const index = STATUS_INDEX[key]
   const value = valueAt(optionByKey, 'item_status', index)

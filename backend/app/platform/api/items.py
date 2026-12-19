@@ -17,7 +17,7 @@ from app.platform.items.create import create_item
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Person
 from app.platform.views.item_detail import item_detail
-from app.platform.views.items_list import list_items
+from app.platform.views.items_list import item_display_status, list_items
 from app.platform.workflow.models import Step
 
 router = platform_api_router()
@@ -50,6 +50,7 @@ def item_out(s: Session, item_id: uuid.UUID) -> sc.ItemOut:
         key_date=item.key_date, key_date_changes=item.key_date_changes, deadline=item.deadline,
         status=item.status, created_at=item.created_at, created_by=item.created_by,
         steps=[instance_out(s, inst, step) for inst, step in detail.steps],
+        display_status=item_display_status(s, item.id),
     )
 
 

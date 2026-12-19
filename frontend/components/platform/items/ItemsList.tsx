@@ -240,6 +240,8 @@ export function ItemsList({ query, onQueryChange }: ItemsListProps) {
   const countAll = useItemCount(workspace.id, { branchId, q: query.q, due: null })
   const countSoon = useItemCount(workspace.id, { branchId, q: query.q, due: 'soon' })
   const countOverdue = useItemCount(workspace.id, { branchId, q: query.q, due: 'overdue' })
+  // Every open item in the workspace, whatever the branch: decides "No items yet".
+  const countWorkspace = useItemCount(workspace.id, { branchId: null, q: '', due: null })
 
   const total = list.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / ITEMS_PAGE_SIZE))
@@ -364,13 +366,14 @@ export function ItemsList({ query, onQueryChange }: ItemsListProps) {
     )
   } else {
     const rows = list.data.items
-    const unfiltered = query.q === '' && query.status === 'open' && branchId === null
-    const empty = unfiltered ? (
+    const empty = countWorkspace.data === 0 ? (
       <EmptyState title={t('items.empty.title', { items })} description={t('items.empty.body', { items })} action={newButton} />
     ) : (
       <EmptyState title={t('items.noMatch.title', { items })} description={t('items.noMatch.body')} />
     )
-    const from = (query.page - 1) * ITEMS_PAGE_SIZE + 1
+    // The rows' own page: while the next page loads, the previous rows (and their numbers) stay.
+    const shownPage = list.data.page
+    const from = (shownPage - 1) * ITEMS_PAGE_SIZE + 1
     body = (
       <section aria-label={workspace.item_label} className="rounded-xl border border-slate-200 bg-white">
         <div className="px-3 pb-3 pt-3" aria-busy={list.isPlaceholderData}>
@@ -393,7 +396,7 @@ export function ItemsList({ query, onQueryChange }: ItemsListProps) {
               >
                 {t('items.paging.previous')}
               </button>
-              <span className="text-sm text-slate-700">{t('items.paging.page', { page: query.page, pages })}</span>
+              <span className="text-sm text-slate-700">{t('items.paging.page', { page: shownPage, pages })}</span>
               <button
                 type="button"
                 disabled={query.page >= pages}

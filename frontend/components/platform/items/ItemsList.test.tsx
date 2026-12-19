@@ -83,17 +83,26 @@ function item(n: number, overrides: Partial<ItemRow> = {}): ItemRow {
     days_late: 0,
     risk: 'low',
     open_steps: [step(1)],
+    display_status: 'open',
     ...overrides,
   }
 }
 
 const COUNTS = { open: 12, soon: 3, overdue: 2 }
 
-function serve({ items = [item(1)], total = items.length } = {}) {
+function serve({
+  items = [item(1)],
+  total = items.length,
+  workspaceTotal = COUNTS.open,
+}: { items?: ItemRow[]; total?: number; workspaceTotal?: number } = {}) {
   apiFetch.mockImplementation((path: string, opts?: { query?: Record<string, unknown> }) => {
     if (path === '/workspaces/w1/workflow') return Promise.resolve(WORKFLOW)
     if (path === '/workspaces/w1/items') {
       const query = opts?.query ?? {}
+      // Every open item in the workspace: no branch, search or due filter.
+      if (query.page_size === 1 && !query.branch_id && !query.q && !query.due) {
+        return Promise.resolve({ items: [], total: workspaceTotal, page: 1, page_size: 1 })
+      }
       if (query.page_size === 1) {
         const due = (query.due as 'soon' | 'overdue' | undefined) ?? 'open'
         return Promise.resolve({ items: [], total: COUNTS[due], page: 1, page_size: 1 })
@@ -130,6 +139,7 @@ interface RenderOptions {
   workspaceId?: string
   launcher?: ItemFormLauncher
   optionLists?: OptionList[]
+  branchId?: string | null
 }
 
 function renderList(o: RenderOptions = {}) {
@@ -140,6 +150,7 @@ function renderList(o: RenderOptions = {}) {
     session: {
       workspace: makeWorkspace({ id: o.workspaceId ?? 'w1' }),
       optionLists: o.optionLists ?? [],
+      branchId: o.branchId ?? null,
     },
   })
   function Harness() {
@@ -251,6 +262,7 @@ it('parallel open steps show also open rows', async () => {
       item(1, {
         days_late: 4,
         risk: 'high',
+        display_status: 'overdue',
         open_steps: [
           step(1, { overdue_days: 4 }),
           step(2, { step_name: 'Book truck', department_name: 'Transport', owner_name: 'Lee Chan' }),
@@ -294,14 +306,36 @@ it('new button hidden for level 1', async () => {
 })
 
 it('empty and no-match states', async () => {
-  serve({ items: [], total: 0 })
+  serve({ items: [], total: 0, workspaceTotal: 0 })
   const first = renderList()
   expect(await screen.findByText('No shipments yet')).toBeInTheDocument()
   first.unmount()
 
+  // An empty workspace is empty whichever branch is chosen.
+  const branch = renderList({ branchId: 'b1' })
+  expect(await screen.findByText('No shipments yet')).toBeInTheDocument()
+  branch.unmount()
+
+  // The workspace has items, none matching the search.
+  serve({ items: [], total: 0, workspaceTotal: 5 })
   renderList({ query: { q: 'zzz' } })
   expect(await screen.findByText('No shipments match')).toBeInTheDocument()
   expect(screen.getByText('Try a different search or clear the status filter.')).toBeInTheDocument()
+})
+
+it('a branch with nothing in a workspace that has items shows no match', async () => {
+  serve({ items: [], total: 0, workspaceTotal: 5 })
+  renderList({ branchId: 'b1' })
+  expect(await screen.findByText('No shipments match')).toBeInTheDocument()
+})
+
+it('a row in the at risk segment shows the at risk badge', async () => {
+  // Due within a day, not escalated: risk is low, but the API says at risk.
+  serve({ items: [item(1, { display_status: 'at_risk', risk: 'low', days_late: 0 })] })
+  renderList({ query: { status: 'soon' }, optionLists: [STATUS_LIST] })
+  const row = (await screen.findByRole('link', { name: 'SHP-1' })).closest('tr') as HTMLElement
+  expect(within(row).getByText('Slipping')).toBeInTheDocument()
+  expect(within(row).queryByText('Moving')).not.toBeInTheDocument()
 })
 
 it('pages ten at a time with previous and next', async () => {
@@ -312,9 +346,25 @@ it('pages ten at a time with previous and next', async () => {
   expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
 
+  // Hold page 2 so the previous rows stay on screen as placeholders.
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const base = apiFetch.getMockImplementation()!
+  apiFetch.mockImplementation(async (path: string, opts?: { query?: Record<string, unknown> }) => {
+    if (opts?.query?.page === 2) await held
+    return base(path, opts)
+  })
+
   await userEvent.click(screen.getByRole('button', { name: 'Next' }))
   expect(changes.at(-1)).toEqual({ q: '', status: 'open', page: 2 })
   await waitFor(() => expect(listCalls().at(-1)).toMatchObject({ page: 2 }))
+  // The placeholder rows are page 1's, so the text still says page 1.
+  expect(screen.getByText('Showing 1 to 10 of 23')).toBeInTheDocument()
+  expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
+
+  release()
+  expect(await screen.findByText('Showing 11 to 20 of 23')).toBeInTheDocument()
+  expect(screen.getByText('Page 2 of 3')).toBeInTheDocument()
 })
 
 it('reads and writes the url query', () => {

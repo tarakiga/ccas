@@ -23,7 +23,7 @@ from app.platform.escalation.notify import FakeNotifier
 from app.platform.items.manage import reopen_step
 from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.rls import set_tenant
-from app.platform.views.items_list import list_items
+from app.platform.views.items_list import item_display_status, list_items
 from app.platform.views.my_work import unowned_work, work_list
 from app.platform.workflow import drafts
 from app.platform.workflow.models import Step
@@ -249,6 +249,43 @@ def test_items_filter_overdue_and_soon(db, ws, omar, items):
     with pytest.raises(ValidationFailed) as e:
         list_items(db, workspace_id=ws.id, due="later", today=TODAY)
     assert "due" in e.value.errors
+
+
+def test_items_display_status_follows_the_due_filter(db, ws, omar, items):
+    i1, i2, i3 = items
+    set_inst(db, i1, "ops_a", target_date=MON)  # overdue
+    set_inst(db, i2, "ops_a", target_date=NEXT_MON)  # due in 1 working day: soon
+
+    overdue = list_items(db, workspace_id=ws.id, due="overdue", today=TODAY)
+    assert [(r.id, r.display_status) for r in overdue.items] == [(i1.id, "overdue")]
+    soon = list_items(db, workspace_id=ws.id, due="soon", today=TODAY)
+    # Escalation 0 (risk low): still at risk, by the same rule as the filter.
+    assert [(r.id, r.display_status, r.risk) for r in soon.items] == [(i2.id, "at_risk", "low")]
+    every = {r.id: r.display_status for r in list_items(db, workspace_id=ws.id, today=TODAY).items}
+    assert every == {i1.id: "overdue", i2.id: "at_risk", i3.id: "open"}
+
+    # The item page's shape uses the same rule.
+    assert item_display_status(db, i1.id, today=TODAY) == "overdue"
+    assert item_display_status(db, i2.id, today=TODAY) == "at_risk"
+    assert item_display_status(db, i3.id, today=TODAY) == "open"
+
+    # A closed item is closed, whatever its steps say.
+    i1.status = "cancelled"
+    db.flush()
+    rows = {r.id: r.display_status for r in list_items(db, workspace_id=ws.id, today=TODAY).items}
+    assert rows[i1.id] == "closed"
+    assert item_display_status(db, i1.id, today=TODAY) == "closed"
+
+
+def test_item_api_returns_display_status(client, seed):
+    org = seed()
+    admin = token_for(client, org.admin)
+    made = call(client, "POST", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin,
+                json=_item_body(org))
+    assert made.status_code == 201, made.text
+    assert made.json()["display_status"] in {"open", "at_risk", "overdue"}
+    rows = call(client, "GET", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin).json()
+    assert all(r["display_status"] in {"open", "at_risk", "overdue", "closed"} for r in rows["items"])
 
 
 def test_items_search_matches_owner_name_and_step(db, org, branch, ws, omar, items):

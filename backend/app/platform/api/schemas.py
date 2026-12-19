@@ -319,6 +319,10 @@ class StepInstanceOut(BaseModel):
     waiting_expected_on: date | None
 
 
+# The item's status for badges, by the same rule as the list's ``due`` filter.
+DisplayStatus = Literal["open", "at_risk", "overdue", "closed"]
+
+
 class ItemOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -333,6 +337,7 @@ class ItemOut(BaseModel):
     created_at: datetime
     created_by: uuid.UUID | None
     steps: list[StepInstanceOut]
+    display_status: DisplayStatus
 
 
 class OpenStepOut(_Out):
@@ -358,6 +363,7 @@ class ItemRowOut(_Out):
     days_late: int
     risk: Literal["low", "medium", "high", "critical"]
     open_steps: list[OpenStepOut]
+    display_status: DisplayStatus
 
 
 class ItemPage(BaseModel):

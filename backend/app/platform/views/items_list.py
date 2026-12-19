@@ -4,11 +4,11 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Text, and_, exists, func, literal_column, select
+from sqlalchemy import Text, and_, case, exists, func, literal_column, select
 from sqlalchemy.orm import Session, aliased
 
 from app.platform.calendar import local_date
-from app.platform.errors import ValidationFailed
+from app.platform.errors import NotFound, ValidationFailed
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.org.models import Department, Person
 from app.platform.views.common import (
@@ -53,6 +53,8 @@ class ItemRow:
     days_late: int = 0
     risk: str = "low"
     open_steps: list[OpenStep] = field(default_factory=list)
+    # "open", "at_risk", "overdue" or "closed": the same rule as the ``due`` filter.
+    display_status: str = "open"
 
 
 def list_items(
@@ -112,25 +114,9 @@ def list_items(
                 Step.department_id == department_id,
             )
         )
-    def open_step_exists(*where):
-        return exists().where(
-            StepInstance.item_id == Item.id,
-            Item.status == "open",
-            StepInstance.status.in_(ACTIVE_STEP_STATUSES),
-            *where,
-        )
-
+    overdue, soon = _due_conditions(cal, workspace, today)
     if due is not None:
-        cutoff = overdue_cutoff(cal, workspace, today)
-        overdue = open_step_exists(StepInstance.target_date < cutoff)
-        if due == "overdue":
-            conditions.append(overdue)
-        else:
-            conditions.append(~overdue)
-            conditions.append(open_step_exists(
-                StepInstance.target_date >= cutoff,
-                StepInstance.target_date <= soon_limit(cal, workspace, today),
-            ))
+        conditions.append(overdue if due == "overdue" else soon)
     if q:
         pattern = like_pattern(q)
         kv = func.jsonb_each_text(Item.values).table_valued(
@@ -166,14 +152,14 @@ def list_items(
     else:
         order = [Item.created_at.desc(), Item.reference]
     rows = s.execute(
-        select(Item, worst, open_steps.c.names)
+        select(Item, worst, open_steps.c.names, _display_status(overdue, soon))
         .outerjoin(open_steps, open_steps.c.item_id == Item.id)
         .where(and_(*conditions))
         .order_by(*order, Item.id)
         .limit(page_size)
         .offset((page - 1) * page_size)
     ).all()
-    steps = _open_steps(s, [item.id for item, _, _ in rows], cal, workspace, today)
+    steps = _open_steps(s, [item.id for item, _, _, _ in rows], cal, workspace, today)
     return Page(
         items=[
             ItemRow(
@@ -182,11 +168,59 @@ def list_items(
                 key_date=item.key_date, deadline=item.deadline, values=item.values,
                 days_late=max((st.overdue_days for st in steps.get(item.id, [])), default=0),
                 risk=risk_for(level), open_steps=steps.get(item.id, []),
+                display_status=display_status,
             )
-            for item, level, names in rows
+            for item, level, names, display_status in rows
         ],
         total=total, page=page, page_size=page_size,
     )
+
+
+def _due_conditions(cal, workspace, today):
+    """``(overdue, soon)``: the SQL conditions on ``Item`` behind both the ``due`` filter
+    and ``display_status``, so the two cannot disagree.
+
+    ``overdue``: an open item with an open or waiting step past its target
+    (``overdue_days`` >= 1). ``soon``: not overdue, and such a step is due within one
+    counted day."""
+    cutoff = overdue_cutoff(cal, workspace, today)
+
+    def active_step_exists(*where):
+        return exists().where(
+            StepInstance.item_id == Item.id,
+            Item.status == "open",
+            StepInstance.status.in_(ACTIVE_STEP_STATUSES),
+            *where,
+        )
+
+    overdue = active_step_exists(StepInstance.target_date < cutoff)
+    soon = ~overdue & active_step_exists(
+        StepInstance.target_date >= cutoff,
+        StepInstance.target_date <= soon_limit(cal, workspace, today),
+    )
+    return overdue, soon
+
+
+def _display_status(overdue, soon):
+    """``closed`` (not open), ``overdue``, ``at_risk`` (due soon) or ``open``."""
+    return case(
+        (Item.status != "open", "closed"),
+        (overdue, "overdue"),
+        (soon, "at_risk"),
+        else_="open",
+    ).label("display_status")
+
+
+def item_display_status(s: Session, item_id: uuid.UUID, today: date | None = None) -> str:
+    """One item's ``display_status``, by the same conditions as the list's ``due`` filter."""
+    item = s.get(Item, item_id)
+    if item is None:
+        raise NotFound("item not found")
+    workspace, cal = workspace_and_calendar(s, item.workspace_id)
+    if today is None:
+        today = local_date(cal, datetime.now(timezone.utc))
+    overdue, soon = _due_conditions(cal, workspace, today)
+    return s.scalar(select(_display_status(overdue, soon)).where(Item.id == item_id))
 
 
 def _open_steps(s, item_ids, cal, workspace, today) -> dict[uuid.UUID, list[OpenStep]]:

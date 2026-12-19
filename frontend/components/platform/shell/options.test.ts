@@ -1,5 +1,5 @@
 import type { OptionList } from '@/lib/platform/api/types'
-import { escalationLabel, riskLabel } from './options'
+import { escalationLabel, itemStatusLabel, riskLabel } from './options'
 
 const none = () => undefined
 
@@ -44,4 +44,14 @@ it('reads risk labels from the risk_level list, falling back to the template def
     ],
   }
   expect(riskLabel((key) => (key === 'risk_level' ? risk : undefined), 'low').label).toBe('Calm')
+})
+
+it('labels an item by the display_status the API worked out, never by risk', () => {
+  const label = (display_status: 'open' | 'at_risk' | 'overdue' | 'closed', status = 'open') =>
+    itemStatusLabel(none, { status, display_status }).label
+  expect(label('open')).toBe('In progress')
+  expect(label('at_risk')).toBe('At risk')
+  expect(label('overdue')).toBe('Delayed')
+  expect(label('closed', 'done')).toBe('Completed')
+  expect(label('closed', 'cancelled')).toBe('Cancelled')
 })

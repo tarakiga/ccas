@@ -35,6 +35,7 @@ function row(n: number): ItemRow {
     days_late: 0,
     risk: 'low',
     open_steps: [],
+    display_status: 'open',
   }
 }
 

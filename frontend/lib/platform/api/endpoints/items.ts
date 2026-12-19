@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Items in a workspace: the header search, the items list, one item and its
  * activity, and the published workflow.
  *
@@ -23,6 +23,14 @@ export interface OpenStepRow {
 
 export type Risk = 'low' | 'medium' | 'high' | 'critical'
 
+/**
+ * The item's status for badges, worked out by the API with the same rule as
+ * the list's `due` filter: `overdue` (an open step past its target),
+ * `at_risk` (one due within a day, none overdue), `open`, or `closed` (the
+ * item is no longer open; `status` says done or cancelled).
+ */
+export type DisplayStatus = 'open' | 'at_risk' | 'overdue' | 'closed'
+
 /** One row of `GET /workspaces/{id}/items` (`ItemRowOut`). */
 export interface ItemRow {
   id: string
@@ -37,6 +45,7 @@ export interface ItemRow {
   days_late: number
   risk: Risk
   open_steps: OpenStepRow[]
+  display_status: DisplayStatus
 }
 
 export interface ItemPage {
@@ -114,6 +123,7 @@ export interface ItemDetail {
   created_at: string
   created_by: string | null
   steps: StepInstance[]
+  display_status: DisplayStatus
 }
 
 /** `AuditEntryOut`: one audit entry for the item or one of its steps. */
