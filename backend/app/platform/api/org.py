@@ -20,9 +20,11 @@ ADMIN = require("admin")
 # --- organisation settings --------------------------------------------------------------------
 
 
+# Everyone in the organisation reads its settings (the web app's session needs its time zone,
+# working week and formats); only an administrator changes them.
 @router.get("/organisation", response_model=sc.OrganisationOut, tags=["platform: organisation"])
 def get_organisation(
-    person: Person = Depends(ADMIN), s: Session = Depends(tenant_session)
+    person: Person = Depends(current_person), s: Session = Depends(tenant_session)
 ):
     return tenancy.current_organisation(s)
 

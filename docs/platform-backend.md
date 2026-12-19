@@ -53,7 +53,8 @@ export DEBUG=true
 ```
 
 This creates one organisation (`demo`) with three branches (a warehouse and two showrooms),
-people for every role of the `starter` template (all on `example.test` addresses), one
+people for every role of the `starter` template plus a level 1 role, "Requests assistant",
+that the template lacks (one person per branch; all on `example.test` addresses), one
 workspace and ten items: two finished, two on schedule, and open steps that are due today and
 late at each escalation level, so the first escalation run raises alerts at levels 1 to 4. It
 works through the real services, with a fake identity provider, so nothing is sent to Auth0.
@@ -120,6 +121,65 @@ organisations and the bare platform domain).
 
 For Celery (escalation tick and digest) run a worker and beat with `run_celery.py` / the
 `celery_app` and set `PLATFORM_DATABASE_URL` and `PLATFORM_OWNER_DATABASE_URL` for both.
+
+## 5a. Running the web app locally
+
+The web app (`frontend/`, Next.js) talks to the API through a development-only rewrite: the
+browser calls `/api/v2/...` on the web app's own origin and `next dev` passes it on to
+`PLATFORM_API_ORIGIN`. With development sign-in no Auth0 tenant is needed.
+
+1. Start the test database and seed the demo organisation (sections 1 and 4).
+2. Start the API with `DEBUG=true` and a `DEV_AUTH_SECRET` (section 5 and "Development sign-in";
+   `PLATFORM_DOMAIN=localhost`). Pass `--port` if 8000 is taken on your machine.
+3. Start the web app, from `frontend/`:
+
+```bash
+export NEXT_PUBLIC_AUTH_MODE=dev                  # the email sign-in form instead of Auth0
+export NEXT_PUBLIC_PLATFORM_DOMAIN=localhost
+export PLATFORM_API_ORIGIN=http://127.0.0.1:8000  # where the API listens
+npm run dev
+```
+
+4. Open `http://demo.localhost:3000/sign-in` (browsers resolve `*.localhost` to this machine) and
+   sign in with a seeded email, for example `admin@example.test`. The other demo people are
+   `first.last@example.test` for the names in `NAMES` in `backend/app/platform/seed.py`, in
+   the template's roles and the level 1 role. No password is asked for.
+
+The organisation comes from the host name, so `http://localhost:3000` names no organisation.
+In development mode the web app sends `X-Platform-Host` with each API call; the API honours it
+only with `DEBUG` on.
+
+### End-to-end tests
+
+From `frontend/`:
+
+```bash
+npm run e2e:platform
+```
+
+`e2e/platform/stack.mjs` (the Playwright global setup) does the rest:
+
+- checks that the test Postgres answers on port 55432 (start it as in section 1);
+- runs the migrations and `python -m app.platform.seed --subdomain demo --reset --force`, then
+  writes the seeded people to `e2e/platform/.stack/people.json` for the tests (no test hardcodes
+  an email);
+- starts the API on port 8100 (`DEBUG=true`, `DEV_AUTH_SECRET=e2e-only`,
+  `PLATFORM_DOMAIN=localhost`, the test database roles) and `next dev -p 3100` (development
+  sign-in, `PLATFORM_API_ORIGIN=http://127.0.0.1:8100`);
+- at the end stops both by process id and deletes the `demo` organisation again.
+
+The tests run at `http://demo.localhost:3100`, one at a time, in the installed Google Chrome
+(`channel: 'chrome'`, so no Playwright browser download). They need ports 8100 and 3100 free and
+the backend's Python: `backend/.venv`, or set `PLATFORM_E2E_PYTHON` to another interpreter that
+has the backend requirements. The API and web app logs, traces and failure screenshots go to
+`e2e/platform/.stack/` (ignored by git).
+
+The end-to-end tests and the backend suite share the `platform_test` database, so run them one
+after the other, not at the same time. The seed checks emails across all organisations, so while
+a `demo` organisation is in that database the backend's own seed tests fail. The end-to-end run
+removes it when it finishes; after seeding `demo` by hand (section 4, or above), remove it before
+running the backend suite, from `backend/` with the same environment as the seed:
+`python ../frontend/e2e/platform/demo.py remove demo`.
 
 ## 6. Deployment prerequisites
 
