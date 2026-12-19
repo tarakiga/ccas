@@ -44,15 +44,31 @@ function page(items: AuditEntry[], o: Partial<AuditPage> = {}): AuditPage {
   return { items, total: items.length, page: 1, page_size: 50, ...o }
 }
 
-function renderAudit({ level = 'admin', initialQuery = '' }: { level?: Level; initialQuery?: string } = {}) {
+function renderAudit({
+  level = 'admin',
+  initialQuery = '',
+}: { level?: Level; initialQuery?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <SessionWrapper session={makeSession({ level })}>
         <AuditTrail initialQuery={initialQuery} />
       </SessionWrapper>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+}
+
+const ACTIONS = ['Admin invited', 'Created', 'Step completed', 'Updated']
+
+/** Answers the actions list and the audit pages. */
+function api(
+  pages: AuditPage | ((query: { page: number }) => AuditPage),
+  actions: string[] = ACTIONS
+) {
+  return (path: string, o?: { query: { page: number } }) => {
+    if (path === '/audit/actions') return Promise.resolve(actions)
+    return Promise.resolve(typeof pages === 'function' ? pages(o!.query) : pages)
+  }
 }
 
 function lastQuery() {
@@ -67,50 +83,56 @@ beforeEach(() => {
 
 test('filters send action and q', async () => {
   const user = userEvent.setup()
-  apiFetch.mockResolvedValue(page([entry()]))
+  apiFetch.mockImplementation(api(page([entry()])))
   renderAudit({ initialQuery: 'SHP-7' })
 
   // The ?q= text is read on load.
-  await waitFor(() => expect(lastQuery()).toEqual({ q: 'SHP-7', action: undefined, page: 1, page_size: 50 }))
+  await waitFor(() =>
+    expect(lastQuery()).toEqual({ q: 'SHP-7', action: undefined, page: 1, page_size: 50 })
+  )
   const search = screen.getByRole('searchbox', { name: 'Search by user, record or reference' })
   expect(search).toHaveValue('SHP-7')
 
   await user.clear(search)
   await user.type(search, 'Omar')
-  await waitFor(() => expect(lastQuery()).toEqual({ q: 'Omar', action: undefined, page: 1, page_size: 50 }))
+  await waitFor(() =>
+    expect(lastQuery()).toEqual({ q: 'Omar', action: undefined, page: 1, page_size: 50 })
+  )
   // Debounced: no request for the partial words.
   expect(apiFetch.mock.calls.some(([, o]) => o?.query?.q === 'Om')).toBe(false)
 
+  // The actions come from the API: a catalogue label where there is one, else the stored text.
   const select = screen.getByLabelText('Action')
-  const options = within(select).getAllByRole('option').map((o) => o.getAttribute('value'))
+  await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(5))
+  const options = within(select)
+    .getAllByRole('option')
+    .map((o) => [o.getAttribute('value'), o.textContent])
   expect(options).toEqual([
-    '',
-    'Created',
-    'Updated',
-    'Deleted',
-    'Completed',
-    'Skipped',
-    'Published',
-    'Exported',
-    'Reassigned',
-    'Flagged',
-    'Sent back',
-    'Reopened',
-    'Claimed',
-    'Acknowledged',
-    'Requested',
-    'Unlocked',
-    'Added',
-    'Discarded',
+    ['', 'All actions'],
+    ['Admin invited', 'Administrator invited'],
+    ['Created', 'Created'],
+    ['Step completed', 'Step completed'],
+    ['Updated', 'Updated'],
   ])
-  await user.selectOptions(select, 'Completed')
-  await waitFor(() => expect(lastQuery()).toEqual({ q: 'Omar', action: 'Completed', page: 1, page_size: 50 }))
+  await user.selectOptions(select, 'Step completed')
+  await waitFor(() =>
+    expect(lastQuery()).toEqual({ q: 'Omar', action: 'Step completed', page: 1, page_size: 50 })
+  )
+})
+
+test('an action without a catalogue label shows the stored text', async () => {
+  apiFetch.mockImplementation(api(page([entry()]), ['Imported from spreadsheet', 'Step completed']))
+  renderAudit()
+  const select = screen.getByLabelText('Action')
+  expect(
+    await within(select).findByRole('option', { name: 'Imported from spreadsheet' })
+  ).toHaveAttribute('value', 'Imported from spreadsheet')
 })
 
 test('previous and next move by pages of 50', async () => {
   const user = userEvent.setup()
-  apiFetch.mockImplementation((_path: string, o: { query: { page: number } }) =>
-    Promise.resolve(page([entry({ id: `a${o.query.page}` })], { total: 120, page: o.query.page })),
+  apiFetch.mockImplementation(
+    api((q) => page([entry({ id: `a${q.page}` })], { total: 120, page: q.page }))
   )
   renderAudit()
   expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument()
@@ -122,17 +144,25 @@ test('previous and next move by pages of 50', async () => {
 
 test('show changes reveals before and after', async () => {
   const user = userEvent.setup()
-  apiFetch.mockResolvedValue(
-    page([
-      entry({
-        changes: [
-          { field: 'Supplier', before: 'Acme', after: 'Beta' },
-          { field: 'Notes', before: null, after: '<b>Fragile</b>' },
-          { field: 'Branch', before: 'Muscat', after: null },
-        ],
-      }),
-      entry({ id: 'a2', action: 'Requested', entity: 'Password', entity_label: 'Sam Rivera', changes: [] }),
-    ]),
+  apiFetch.mockImplementation(
+    api(
+      page([
+        entry({
+          changes: [
+            { field: 'Supplier', before: 'Acme', after: 'Beta' },
+            { field: 'Notes', before: null, after: '<b>Fragile</b>' },
+            { field: 'Branch', before: 'Muscat', after: null },
+          ],
+        }),
+        entry({
+          id: 'a2',
+          action: 'Requested',
+          entity: 'Password',
+          entity_label: 'Sam Rivera',
+          changes: [],
+        }),
+      ])
+    )
   )
   renderAudit()
 
@@ -158,12 +188,16 @@ test('show changes reveals before and after', async () => {
 })
 
 test('backdated badge', async () => {
-  apiFetch.mockResolvedValue(page([entry({ backdated: true }), entry({ id: 'a2', entity_label: 'SHP-8: Customs check' })]))
+  apiFetch.mockImplementation(
+    api(
+      page([entry({ backdated: true }), entry({ id: 'a2', entity_label: 'SHP-8: Customs check' })])
+    )
+  )
   renderAudit()
   const badges = await screen.findAllByText('Backdated')
   expect(badges).toHaveLength(1)
   expect(screen.getAllByText('Omar Haddad', { selector: 'td *' })).toHaveLength(2)
-  expect(screen.getAllByText('Step completed').length).toBe(2)
+  expect(screen.getAllByText('Step completed', { selector: 'td *' }).length).toBe(2)
 })
 
 test('level 2 redirected', () => {
@@ -174,7 +208,7 @@ test('level 2 redirected', () => {
 })
 
 test('auditors see the trail', async () => {
-  apiFetch.mockResolvedValue(page([entry()]))
+  apiFetch.mockImplementation(api(page([entry()])))
   renderAudit({ level: 'auditor' })
   expect(await screen.findByRole('heading', { level: 1, name: 'Audit trail' })).toBeInTheDocument()
   expect(replace).not.toHaveBeenCalled()

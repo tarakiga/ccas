@@ -237,6 +237,35 @@ def test_audit_filter_action_and_q(client, seed):
     assert audit(q="_")["total"] == 0
 
 
+def test_audit_actions_are_distinct_sorted_and_scoped(client, seed, app_engine):
+    org = seed()
+    other = seed()
+    first = _create(client, org)
+    _create(client, org, summary="Second")
+    assert _edit(client, org, org.admin, first["id"], {"summary": "Changed"}).status_code == 200
+    # An action recorded only in another organisation never shows.
+    with Session(app_engine) as s:
+        set_tenant(s, other.org.id)
+        record(s, actor=Actor(person_id=None, label="System"), area="Items", entity="Item",
+               entity_id=None, entity_label="Elsewhere", action="Only elsewhere")
+        s.commit()
+
+    r = call(client, "GET", "/audit/actions", sub=org.sub, token=token_for(client, org.admin))
+    assert r.status_code == 200, r.text
+    actions = r.json()
+    assert "Created" in actions and ITEM_UPDATED_ACTION in actions
+    assert "Only elsewhere" not in actions
+    assert actions == sorted(set(actions))
+    assert actions.count("Created") == 1
+
+    # Same permission as the list: a level 2 person is refused.
+    rana = _requester(app_engine, org)
+    r = call(client, "GET", "/audit/actions", sub=org.sub, token=token_for(client, rana))
+    assert r.status_code == 403
+    r = call(client, "GET", "/audit", sub=org.sub, token=token_for(client, rana))
+    assert r.status_code == 403
+
+
 # --- password reset ---------------------------------------------------------------------------
 
 

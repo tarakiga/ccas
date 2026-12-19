@@ -61,6 +61,11 @@ def list_entries(
     return Page(items=rows, total=total, page=page, page_size=page_size)
 
 
+def distinct_actions(s: Session) -> list[str]:
+    """Every action recorded in the session's organisation (row-level security scopes it), sorted."""
+    return sorted(s.scalars(select(AuditEntry.action).distinct()))
+
+
 def item_activity(s: Session, item_id: uuid.UUID, *, limit: int = 50) -> list[AuditEntry]:
     """Entries about the item and its step instances, newest first (at most ``limit``)."""
     limit = min(max(limit, 1), MAX_PAGE_SIZE)

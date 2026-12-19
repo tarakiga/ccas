@@ -18,13 +18,17 @@ import {
   createOrganisation,
   EMAIL_MAX,
   NAME_MAX,
+  normaliseSubdomain,
+  RESERVED_SUBDOMAINS,
   staffKeys,
   SUBDOMAIN_MAX,
   SUBDOMAIN_MIN,
+  useStaffOrganisations,
 } from '@/lib/platform/api/endpoints/staff'
 import type { FieldSpec, FormValues, SectionSpec } from '@/lib/platform/forms/types'
 import { platformDomain } from '@/lib/platform/host'
 import { t } from '@/lib/platform/messages'
+import { StaffRefusal } from './StaffOrganisations'
 import { STAFF_HOME } from '@/lib/platform/middleware'
 
 /** The time zones offered first (inventory §8.1); "Other" takes any zone by name. */
@@ -66,7 +70,11 @@ export function knownTimeZone(zone: string): boolean {
   }
 }
 
+export { normaliseSubdomain }
+
+/** The API's subdomain rules (`staff/service._validate`), checked on the trimmed, lower-cased value. */
 export function subdomainField(): FieldSpec {
+  const on = (test: (v: string) => boolean) => (value: string) => test(normaliseSubdomain(value))
   return {
     name: 'subdomain',
     label: t('staff.new.subdomain'),
@@ -75,16 +83,20 @@ export function subdomainField(): FieldSpec {
     autoComplete: 'off',
     placeholder: t('staff.new.subdomain.placeholder'),
     hint: (value) => {
-      const subdomain = value.trim()
+      const subdomain = normaliseSubdomain(value)
       return subdomain
         ? t('staff.new.subdomain.hintAddress', { subdomain, domain: platformDomain() })
         : t('staff.new.subdomain.hint')
     },
     rules: [
-      { test: /^[a-z0-9-]*$/, message: t('staff.new.subdomain.chars') },
-      { test: (v) => v.length >= SUBDOMAIN_MIN && v.length <= SUBDOMAIN_MAX, message: t('staff.new.subdomain.length') },
-      { test: /^[a-z]/, message: t('staff.new.subdomain.start') },
-      { test: (v) => !v.endsWith('-'), message: t('staff.new.subdomain.end') },
+      { test: on((v) => /^[a-z0-9-]*$/.test(v)), message: t('staff.new.subdomain.chars') },
+      {
+        test: on((v) => v.length >= SUBDOMAIN_MIN && v.length <= SUBDOMAIN_MAX),
+        message: t('staff.new.subdomain.length'),
+      },
+      { test: on((v) => /^[a-z]/.test(v)), message: t('staff.new.subdomain.start') },
+      { test: on((v) => !v.endsWith('-')), message: t('staff.new.subdomain.end') },
+      { test: on((v) => !RESERVED_SUBDOMAINS.has(v)), message: t('staff.new.subdomain.reserved') },
     ],
   }
 }
@@ -195,6 +207,9 @@ export function NewOrganisationForm() {
   const [created, setCreated] = useState<string | null>(null)
   const [round, setRound] = useState(0)
   const [formSections] = useState(sections)
+  // Staff access is known from the list read: a 403 shows the refusal before any input.
+  const access = useStaffOrganisations()
+  const accessError = access.error instanceof ApiError ? access.error.status : null
 
   async function submit(values: FormValues) {
     const week = WORKING_WEEKS.find((w) => w.value === values.working_week)
@@ -203,7 +218,7 @@ export function NewOrganisationForm() {
     try {
       await createOrganisation({
         name: values.name.trim(),
-        subdomain: values.subdomain.trim(),
+        subdomain: normaliseSubdomain(values.subdomain),
         time_zone: (zone ?? '').trim(),
         working_week: [...(week?.days ?? [])],
         admin_name: values.admin_name.trim(),
@@ -215,6 +230,16 @@ export function NewOrganisationForm() {
     }
     void client.invalidateQueries({ queryKey: staffKeys.organisations })
     setCreated(email)
+  }
+
+  if (accessError === 403) return <StaffRefusal />
+  if (accessError === 401) {
+    // apiFetch has started sign-in.
+    return (
+      <p role="status" className="text-sm text-slate-600">
+        {t('session.signingIn')}
+      </p>
+    )
   }
 
   if (created !== null) {

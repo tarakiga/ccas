@@ -1,5 +1,5 @@
 /**
- * The audit trail (`GET /audit`) and the signed-in person's own settings
+ * The audit trail (`GET /audit`, `GET /audit/actions`) and the signed-in person's own settings
  * (`PUT /me/preferences`, `POST /me/password-reset`).
  *
  * Request bodies are checked against zod schemas that mirror the API's request
@@ -74,6 +74,16 @@ export function useAudit(filters: AuditFilters, enabled = true) {
     queryFn: () => getAudit(filters),
     placeholderData: keepPreviousData,
     enabled,
+  })
+}
+
+/** Every action recorded in this organisation, sorted (`GET /audit/actions`): the action filter's choices. */
+export function useAuditActions(enabled = true) {
+  return useQuery({
+    queryKey: [...auditKeys.all, 'actions'] as const,
+    queryFn: () => apiFetch<string[]>('/audit/actions'),
+    enabled,
+    staleTime: 60_000,
   })
 }
 

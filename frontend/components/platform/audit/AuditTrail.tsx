@@ -7,7 +7,8 @@
  * access-denied page.
  *
  * The search (`q`, after a 300 ms pause) and the action filter go to the API;
- * pages hold 50 entries. Every value is shown as text, never as markup.
+ * the filter's choices are the actions recorded in the organisation
+ * (`GET /audit/actions`), matched exactly. Pages hold 50 entries. Every value is shown as text, never as markup.
  *
  * Left out on purpose: Export (a placeholder in the mockup) and the IP
  * address (the API does not record it).
@@ -20,9 +21,9 @@ import { RequireLevel } from '@/components/platform/shell/RequireLevel'
 import { EmptyState } from '@/components/platform/ui/EmptyState'
 import { PageHeader } from '@/components/platform/ui/PageHeader'
 import { safeDate } from '@/components/platform/work/WorkTable'
-import { AUDIT_PAGE_SIZE, useAudit, type AuditEntry } from '@/lib/platform/api/endpoints/admin'
+import { AUDIT_PAGE_SIZE, useAudit, useAuditActions, type AuditEntry } from '@/lib/platform/api/endpoints/admin'
 import { formatTime, type OrgFormat } from '@/lib/platform/format'
-import { t } from '@/lib/platform/messages'
+import { hasMessage, t } from '@/lib/platform/messages'
 import { can, LEVELS } from '@/lib/platform/permissions'
 import { useSession } from '@/lib/platform/session/useSession'
 
@@ -31,29 +32,19 @@ export const AUDIT_SEARCH_DEBOUNCE_MS = 300
 /** Who may open the trail: the levels `can(level, 'audit')` allows. */
 export const AUDIT_LEVELS = LEVELS.filter((level) => can(level, 'audit'))
 
-/**
- * The action filter: the verbs the API records, matched exactly. The value is
- * what the API stores; the label comes from the catalogue.
- */
-export const AUDIT_ACTIONS: readonly { value: string; label: string }[] = [
-  { value: 'Created', label: 'audit.action.created' },
-  { value: 'Updated', label: 'audit.action.updated' },
-  { value: 'Deleted', label: 'audit.action.deleted' },
-  { value: 'Completed', label: 'audit.action.completed' },
-  { value: 'Skipped', label: 'audit.action.skipped' },
-  { value: 'Published', label: 'audit.action.published' },
-  { value: 'Exported', label: 'audit.action.exported' },
-  { value: 'Reassigned', label: 'audit.action.reassigned' },
-  { value: 'Flagged', label: 'audit.action.flagged' },
-  { value: 'Sent back', label: 'audit.action.sentBack' },
-  { value: 'Reopened', label: 'audit.action.reopened' },
-  { value: 'Claimed', label: 'audit.action.claimed' },
-  { value: 'Acknowledged', label: 'audit.action.acknowledged' },
-  { value: 'Requested', label: 'audit.action.requested' },
-  { value: 'Unlocked', label: 'audit.action.unlocked' },
-  { value: 'Added', label: 'audit.action.added' },
-  { value: 'Discarded', label: 'audit.action.discarded' },
-]
+/** The catalogue key part for a stored action: lower case, runs of anything else as one hyphen. */
+export function actionSlug(action: string): string {
+  return action
+    .toLocaleLowerCase('en-GB')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+/** A stored action's label: the catalogue's when it has one, else the stored text (already readable). */
+export function actionLabel(action: string): string {
+  const key = `audit.actions.${actionSlug(action)}`
+  return hasMessage(key) ? t(key) : action
+}
 
 const SECONDARY =
   'inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,#0066FF)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
@@ -176,7 +167,7 @@ function EntryRows({ entry, format }: { entry: AuditEntry; format: OrgFormat }) 
         </td>
         <td className="px-3 py-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="neutral">{entry.action}</Badge>
+            <Badge tone="neutral">{actionLabel(entry.action)}</Badge>
             {entry.backdated ? (
               <Badge tone="danger" title={t('audit.backdated.tip')}>
                 {t('audit.backdated')}
@@ -228,6 +219,7 @@ function AuditTrailBody({ initialQuery }: { initialQuery: string }) {
   const goTo = (next: number) => setPaging({ key: filterKey, page: next })
 
   const list = useAudit({ q, action: action || null, page })
+  const actions = useAuditActions()
 
   let body: ReactNode
   if (list.isError) {
@@ -347,9 +339,9 @@ function AuditTrailBody({ initialQuery }: { initialQuery: string }) {
               className={`${CONTROL} px-3`}
             >
               <option value="">{t('audit.action.all')}</option>
-              {AUDIT_ACTIONS.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {t(a.label)}
+              {(actions.data ?? []).map((a) => (
+                <option key={a} value={a}>
+                  {actionLabel(a)}
                 </option>
               ))}
             </select>

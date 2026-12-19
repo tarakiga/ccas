@@ -19,7 +19,8 @@ jest.mock('@/lib/platform/api/client', () => ({
 import { ApiError } from '@/lib/platform/api/client'
 import type { StaffOrganisationSummary } from '@/lib/platform/api/endpoints/staff'
 import { validateField } from '@/lib/platform/forms/validate'
-import { NewOrganisationForm, subdomainField } from './NewOrganisationForm'
+import { createOrganisation } from '@/lib/platform/api/endpoints/staff'
+import { NewOrganisationForm, normaliseSubdomain, subdomainField } from './NewOrganisationForm'
 import { StaffOrganisations } from './StaffOrganisations'
 
 function wrap(ui: React.ReactElement) {
@@ -63,11 +64,19 @@ test('subdomain rules', async () => {
   expect(validateField(f, 'meridian', today)).toBeNull()
   expect(validateField(f, 'acme-2', today)).toBeNull()
   expect(validateField(f, '', today)).toBe('Enter the subdomain.')
-  expect(validateField(f, 'Acme', today)).toBe('Use only lowercase letters, digits and hyphens.')
+  // Trimmed and lower-cased before the checks, as the API does.
+  expect(validateField(f, ' Acme ', today)).toBeNull()
+  expect(normaliseSubdomain(' Acme ')).toBe('acme')
   expect(validateField(f, 'ac me', today)).toBe('Use only lowercase letters, digits and hyphens.')
-  expect(validateField(f, 'ab', today)).toBe('Use 3 to 30 characters.')
-  expect(validateField(f, 'a'.repeat(31), today)).toBe('Use 3 to 30 characters.')
-  expect(validateField(f, 'a'.repeat(30), today)).toBeNull()
+  expect(validateField(f, 'ac_me', today)).toBe('Use only lowercase letters, digits and hyphens.')
+  expect(validateField(f, 'ab', today)).toBe('Use 3 to 32 characters.')
+  expect(validateField(f, 'a'.repeat(31), today)).toBeNull()
+  expect(validateField(f, 'a'.repeat(32), today)).toBeNull()
+  expect(validateField(f, 'a'.repeat(33), today)).toBe('Use 3 to 32 characters.')
+  // The API's reserved names (staff/service.RESERVED_SUBDOMAINS).
+  for (const reserved of ['www', 'api', 'staff', 'admin', 'app', 'mail', 'Admin']) {
+    expect(validateField(f, reserved, today)).toBe('That address is reserved. Choose another.')
+  }
   expect(validateField(f, '-acme', today)).toBe('Start with a letter.')
   expect(validateField(f, '1acme', today)).toBe('Start with a letter.')
   expect(validateField(f, 'acme-', today)).toBe('Do not end with a hyphen.')
@@ -88,7 +97,7 @@ test('subdomain rules', async () => {
 
 async function fillForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Organisation name/), 'Acme Trading')
-  await user.type(screen.getByLabelText(/^Subdomain/), 'acme')
+  await user.type(screen.getByLabelText(/^Subdomain/), 'Acme')
   await user.selectOptions(screen.getByLabelText(/^Time zone/), 'Asia/Muscat')
   await user.selectOptions(screen.getByLabelText(/^Working week/), 'sun-thu')
   await user.click(screen.getByRole('button', { name: 'Teal' }))
@@ -132,7 +141,7 @@ test('other time zone takes a typed zone', async () => {
   await user.type(other, 'Not/AZone')
   await user.click(screen.getByRole('button', { name: 'Create organisation' }))
   expect(await screen.findByText('Enter a time zone name such as Africa/Cairo.', { selector: 'p[id$="-error"]' })).toBeInTheDocument()
-  expect(apiFetch).not.toHaveBeenCalled()
+  expect(apiFetch.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
 
   await user.clear(other)
   await user.type(other, 'Africa/Cairo')
@@ -212,4 +221,40 @@ test('non staff sees refusal', async () => {
   expect(await screen.findByText('This console is for platform staff.')).toBeInTheDocument()
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'New organisation' })).not.toBeInTheDocument()
+})
+
+test('the new organisation form refuses a non staff user before any input', async () => {
+  apiFetch.mockRejectedValue(new ApiError(403, { detail: 'This is for platform staff only' }))
+  wrap(<NewOrganisationForm />)
+  expect(await screen.findByText('This console is for platform staff.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Create organisation' })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(/^Subdomain/)).not.toBeInTheDocument()
+})
+
+test('a body the schema refuses becomes field errors, not a thrown ZodError', async () => {
+  const bad = {
+    name: 'Acme',
+    subdomain: 'admin',
+    time_zone: 'Asia/Muscat',
+    working_week: [1, 1],
+    admin_name: 'Layla',
+    admin_email: 'not an email',
+  }
+  const result = createOrganisation(bad)
+  await expect(result).rejects.toBeInstanceOf(ApiError)
+  const error = await result.catch((e: ApiError) => e)
+  expect(error.status).toBe(422)
+  expect(Object.keys(error.fieldErrors).sort()).toEqual(['admin_email', 'subdomain', 'working_week'])
+  expect(apiFetch).not.toHaveBeenCalled()
+})
+
+test('organisation statuses read from the catalogue', async () => {
+  apiFetch.mockImplementation(
+    staffApi([org(), org({ id: 'o2', name: 'Paused Co', status: 'suspended' }), org({ id: 'o3', name: 'Odd Co', status: 'frozen' })]),
+  )
+  wrap(<StaffOrganisations />)
+  const table = await screen.findByRole('table', { name: 'Organisations' })
+  expect(within(table).getByText('Active')).toBeInTheDocument()
+  expect(within(table).getByText('Suspended')).toBeInTheDocument()
+  expect(within(table).getByText('frozen')).toBeInTheDocument()
 })

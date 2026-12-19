@@ -56,6 +56,7 @@ test('shows the account read-only with the role and department', () => {
   expect(screen.getByText('Managed by your administrator.')).toBeInTheDocument()
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
+  expect(document.querySelector('input[type="password"]')).toBeNull()
 })
 
 test('theme change applies dark class and saves', async () => {

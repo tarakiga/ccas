@@ -4,15 +4,18 @@
  * The create body is checked against a zod schema that mirrors the API's
  * request model (`StaffOrganisationIn` in backend/app/platform/api/schemas.py)
  * and the service's rules (`staff/service._validate`): a name and an
- * administrator name of up to 200 characters, a subdomain of lowercase
- * letters, digits and hyphens that starts with a letter and does not end with
- * a hyphen, working days from 1 (Monday) to 7 (Sunday) with no repeats, and a
- * valid administrator email of up to 320 characters. The subdomain is held to
- * 3 to 30 characters here (the API allows up to 32).
+ * administrator name of up to 200 characters; a subdomain, trimmed and
+ * lower-cased first, of 3 to 32 lowercase letters, digits and hyphens that
+ * starts with a letter, does not end with a hyphen and is not reserved
+ * (`SUBDOMAIN` and `RESERVED_SUBDOMAINS` there); working days from 1 (Monday)
+ * to 7 (Sunday) with no repeats; and a valid administrator email of up to 320
+ * characters. A body the schema refuses never reaches the API: it becomes a
+ * field-keyed 422 `ApiError`, the same shape the API would send.
  */
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
-import { apiFetch } from '../client'
+import { t } from '../../messages'
+import { ApiError, apiFetch } from '../client'
 
 /** `StaffOrganisationSummary`. */
 export interface StaffOrganisationSummary {
@@ -51,18 +54,29 @@ export interface StaffTemplate {
 }
 
 export const SUBDOMAIN_MIN = 3
-export const SUBDOMAIN_MAX = 30
+export const SUBDOMAIN_MAX = 32
 export const NAME_MAX = 200
 export const EMAIL_MAX = 320
 
 /** Lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen. */
 export const SUBDOMAIN = new RegExp(`^[a-z][a-z0-9-]{${SUBDOMAIN_MIN - 2},${SUBDOMAIN_MAX - 2}}[a-z0-9]$`)
 
+/** Mirrors `RESERVED_SUBDOMAINS` in backend/app/platform/staff/service.py. */
+export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set(['www', 'api', 'staff', 'admin', 'app', 'mail'])
+
+/** The subdomain as the API reads it: trimmed and lower-cased. */
+export function normaliseSubdomain(value: string): string {
+  return value.trim().toLowerCase()
+}
+
 const text = (max: number) => z.string().trim().min(1).max(max)
 
 export const createOrganisationBody = z.strictObject({
   name: text(NAME_MAX),
-  subdomain: z.string().regex(SUBDOMAIN),
+  subdomain: z
+    .string()
+    .transform(normaliseSubdomain)
+    .pipe(z.string().regex(SUBDOMAIN).refine((v) => !RESERVED_SUBDOMAINS.has(v))),
   time_zone: z.string().trim().min(1),
   working_week: z
     .array(z.number().int().min(1).max(7))
@@ -73,7 +87,7 @@ export const createOrganisationBody = z.strictObject({
   colours: z.record(z.string(), z.string()).optional(),
 })
 
-export type CreateOrganisationBody = z.infer<typeof createOrganisationBody>
+export type CreateOrganisationBody = z.input<typeof createOrganisationBody>
 
 export const staffKeys = {
   organisations: ['staff', 'organisations'] as const,
@@ -96,8 +110,18 @@ export function useStaffTemplates(enabled = true) {
   })
 }
 
-export const createOrganisation = (body: CreateOrganisationBody) =>
-  apiFetch<StaffOrganisation>('/staff/organisations', { method: 'POST', body: createOrganisationBody.parse(body) })
+export async function createOrganisation(body: CreateOrganisationBody): Promise<StaffOrganisation> {
+  const parsed = createOrganisationBody.safeParse(body)
+  if (!parsed.success) {
+    const errors: Record<string, string> = {}
+    for (const issue of parsed.error.issues) {
+      const field = String(issue.path[0] ?? 'request')
+      errors[field] ??= t('staff.new.invalid')
+    }
+    throw new ApiError(422, { errors })
+  }
+  return apiFetch<StaffOrganisation>('/staff/organisations', { method: 'POST', body: parsed.data })
+}
 
 /** Invites the organisation's first administrator again (204). The API answers 409 once they have signed in. */
 export const resendInvitation = (organisationId: string) =>

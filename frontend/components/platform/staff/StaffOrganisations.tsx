@@ -25,7 +25,7 @@ import {
   type StaffTemplate,
 } from '@/lib/platform/api/endpoints/staff'
 import type { OrgFormat } from '@/lib/platform/format'
-import { t } from '@/lib/platform/messages'
+import { hasMessage, t } from '@/lib/platform/messages'
 
 /** Staff belong to no organisation: dates read in the browser's own time zone. */
 function staffFormat(): OrgFormat {
@@ -95,6 +95,22 @@ function ResendCell({ org }: { org: StaffOrganisationSummary }) {
   )
 }
 
+/** An organisation status from the catalogue; a status with no label shows as stored. */
+export function statusLabel(status: string): string {
+  const key = `staff.orgs.status.${status}`
+  return status !== 'other' && hasMessage(key) ? t(key) : t('staff.orgs.status.other', { status })
+}
+
+/** The refusal for a signed-in person who is not platform staff (the API's 403). */
+export function StaffRefusal() {
+  return (
+    <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center">
+      <h1 className="text-lg font-semibold text-slate-900">{t('staff.forbidden.title')}</h1>
+      <p className="mt-2 text-sm text-slate-600">{t('staff.forbidden.body')}</p>
+    </section>
+  )
+}
+
 function Card({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="rounded-xl border border-slate-200 bg-white">
@@ -156,12 +172,7 @@ export function StaffOrganisations() {
   const error = orgs.error
 
   if (error instanceof ApiError && error.status === 403) {
-    return (
-      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center">
-        <h1 className="text-lg font-semibold text-slate-900">{t('staff.forbidden.title')}</h1>
-        <p className="mt-2 text-sm text-slate-600">{t('staff.forbidden.body')}</p>
-      </section>
-    )
+    return <StaffRefusal />
   }
   if (error instanceof ApiError && error.status === 401) {
     // apiFetch has started sign-in.
@@ -196,7 +207,7 @@ export function StaffOrganisations() {
     {
       key: 'status',
       header: t('staff.orgs.col.status'),
-      render: (row) => (row.status === 'active' ? t('staff.orgs.status.active') : row.status),
+      render: (row) => statusLabel(row.status),
     },
     { key: 'created', header: t('staff.orgs.col.created'), render: (row) => safeDate(row.created_at, format) },
     { key: 'invitation', header: t('staff.orgs.col.invitation'), width: '22%', render: (row) => <ResendCell org={row} /> },

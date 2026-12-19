@@ -69,6 +69,11 @@ export function t(key: string, vars?: MessageVars): string {
   return translate(catalogue, key, vars)
 }
 
+/** Whether the catalogue has `key`, for copy that may or may not have a label (such as stored audit actions). */
+export function hasMessage(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(catalogue, key)
+}
+
 /** The hook form of `t`, so a locale can be added later without touching components. */
 export function useT(): typeof t {
   return t
