@@ -98,6 +98,32 @@ def reworked_steps(s: Session, item_ids) -> set[tuple[uuid.UUID, str]]:
     return result
 
 
+def rework_notes(s: Session, item_id: uuid.UUID) -> dict[str, tuple[str, str | None]]:
+    """Step name -> (who, reason) of the latest reopen or send-back on one item.
+
+    Read from the audit trail, like ``reworked_steps``.
+    """
+    rows = s.execute(
+        select(AuditEntry.action, AuditEntry.entity_label, AuditEntry.changes,
+               AuditEntry.actor_label, AuditEntry.reason)
+        .where(
+            AuditEntry.entity_id == item_id,
+            AuditEntry.action.in_((STEP_REOPENED_ACTION, SENT_BACK_ACTION)),
+        )
+        .order_by(AuditEntry.at, AuditEntry.id)
+    ).all()
+    result: dict[str, tuple[str, str | None]] = {}
+    for action, label, changes, actor_label, reason in rows:
+        if action == STEP_REOPENED_ACTION:
+            _, _, step_name = label.partition(": ")
+            result[step_name] = (actor_label, reason)
+        else:
+            for change in changes or []:
+                if change.get("field") == SENT_BACK_FIELD and change.get("after"):
+                    result[change["after"]] = (actor_label, reason)
+    return result
+
+
 def workspace_and_calendar(
     s: Session, workspace_id: uuid.UUID
 ) -> tuple[Workspace, WorkCalendar]:

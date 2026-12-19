@@ -26,7 +26,8 @@ from app.platform.tenancy.rls import set_tenant
 from app.platform.views.items_list import item_display_status, list_items
 from app.platform.views.my_work import unowned_work, work_list
 from app.platform.workflow import drafts
-from app.platform.workflow.models import Step
+from app.platform.api.items import item_out
+from app.platform.workflow.models import FieldDefinition, Stage, Step
 from tests.platform.helpers import ACTOR, make_branch, make_person
 from tests.platform.test_api import (  # noqa: F401
     _add_person,
@@ -286,6 +287,63 @@ def test_item_api_returns_display_status(client, seed):
     assert made.json()["display_status"] in {"open", "at_risk", "overdue"}
     rows = call(client, "GET", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin).json()
     assert all(r["display_status"] in {"open", "at_risk", "overdue", "closed"} for r in rows["items"])
+
+
+def test_item_steps_carry_their_own_step_after_a_republish(db, org, ws, omar, items):
+    """The item page reads each step from its instance's own version: role, flags,
+    stage, department, owner, completion fields, days overdue and rework notes."""
+    i1, _, _ = items
+    pack = set_inst(db, i1, "ops_a", target_date=MON, escalation_level=2)
+    old = db.get(Step, pack.step_id)
+    db.add(FieldDefinition(
+        organisation_id=org.id, workspace_id=ws.id, version_id=old.version_id, key="weight",
+        label="Weight", type="number", position=0, step_id=old.id,
+    ))
+    db.flush()
+    set_inst(db, i1, "ops_b", status="done", done_on=TUE)
+    reopen_step(db, actor_person=_ada(db), instance_id=inst(db, i1, "ops_b").id,
+                reason="Wrong address", now=at(TODAY))
+    draft = drafts.get_or_create_draft(db, actor=ACTOR, workspace_id=ws.id)
+    renamed = db.scalar(select(Step).where(Step.version_id == draft.id, Step.key == old.key))
+    drafts.update_step(db, actor=ACTOR, step_id=renamed.id, name="Pack and label", optional=True)
+    drafts.publish(db, actor=ACTOR, version_id=draft.id)
+
+    out = item_out(db, i1.id, today=TODAY)
+    by_key = {st.step_key: st for st in out.steps}
+    st = by_key["ops_a"]
+    assert st.step_id == old.id and st.step_name == "Pack"
+    assert (st.owner_role_id, st.alternate_role_id) == (old.owner_role_id, old.alternate_role_id)
+    assert (st.optional, st.automatic, st.critical, st.kit) == (False, False, False, None)
+    assert (st.department_id, st.position, st.after_keys) == (old.department_id, old.position, [])
+    stage = db.get(Stage, old.stage_id)
+    assert (st.stage_key, st.stage_name, st.stage_position) == (stage.key, stage.name, stage.position)
+    assert st.owner_name == "Omar"
+    assert st.overdue_days == 4
+    assert [(f.key, f.label, f.type) for f in st.fields] == [("weight", "Weight", "number")]
+    assert st.rework_by is None and st.rework_reason is None
+    assert by_key["opt"].optional is True and by_key["auto"].automatic is True
+    # The item's risk and days late, by the list's rule (worst open step).
+    assert (out.risk, out.days_late) == ("high", 4)
+    assert out.key_date_change_limit == 2
+    ship = by_key["ops_b"]
+    assert ship.status == "open"
+    assert (ship.rework_by, ship.rework_reason) == ("Ada", "Wrong address")
+
+
+def test_item_api_steps_shape(client, seed):
+    org = seed()
+    admin = token_for(client, org.admin)
+    made = call(client, "POST", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin,
+                json=_item_body(org))
+    assert made.status_code == 201, made.text
+    got = call(client, "GET", f"/items/{made.json()['id']}", sub=org.sub, token=admin).json()
+    for step in got["steps"]:
+        assert {"owner_role_id", "alternate_role_id", "optional", "automatic", "critical", "kit",
+                "department_id", "stage_key", "stage_name", "stage_position", "position",
+                "after_keys", "owner_name", "overdue_days", "fields", "rework_by",
+                "rework_reason", "waiting_since"} <= set(step)
+    assert got["risk"] in {"low", "medium", "high", "critical"} and got["days_late"] >= 0
+    assert "key_date_change_limit" in got
 
 
 def test_items_search_matches_owner_name_and_step(db, org, branch, ws, omar, items):

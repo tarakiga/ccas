@@ -108,6 +108,44 @@ export function useItemCount(workspaceId: string, filter: Pick<ItemsFilter, 'bra
 
 // --- One item, `GET /items/{id}` and `GET /items/{id}/activity` ------------------------------
 
+/** A completion field of a step instance's own step (`StepFieldOut`). */
+export interface StepField {
+  key: string
+  label: string
+  type: string
+  option_list_id: string | null
+  position: number
+}
+
+/**
+ * One step of the item (`StepInstanceOut`), with its instance's own step
+ * definition (its workflow version). After a republish the published steps
+ * have new ids, so the item page reads roles, flags, stage and fields from
+ * here, never from the published workflow.
+ */
+export interface ItemStep extends StepInstance {
+  waiting_since: string | null
+  owner_role_id: string
+  alternate_role_id: string | null
+  optional: boolean
+  automatic: boolean
+  critical: boolean
+  kit: string | null
+  department_id: string
+  position: number
+  after_keys: string[]
+  stage_key: string
+  stage_name: string
+  stage_position: number
+  fields: StepField[]
+  owner_name: string | null
+  /** Days past the target, by the workspace's on-time rule; 0 unless the step is in progress. */
+  overdue_days: number
+  /** Set while the step is in progress after being reopened or sent back to. */
+  rework_by: string | null
+  rework_reason: string | null
+}
+
 /** `ItemOut`: the item with every step instance of its own workflow version. */
 export interface ItemDetail {
   id: string
@@ -122,8 +160,13 @@ export interface ItemDetail {
   status: string
   created_at: string
   created_by: string | null
-  steps: StepInstance[]
+  steps: ItemStep[]
   display_status: DisplayStatus
+  /** As on the list: from the worst escalation level of the open steps. */
+  risk: Risk
+  days_late: number
+  /** The on-time rule's limit on key date changes; null when there is none. */
+  key_date_change_limit: number | null
 }
 
 /** `AuditEntryOut`: one audit entry for the item or one of its steps. */

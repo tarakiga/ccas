@@ -218,7 +218,8 @@ function TargetCell({ row, format }: { row: WorkRow; format: OrgFormat }) {
 const MENU_ITEM =
   'block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-800 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none'
 
-function RowActions({ actions, target, waiting }: { actions: StepActions; target: StepDialogTarget; waiting: boolean }) {
+/** Complete (or complete on behalf) and a menu with the other actions `actions` allows. */
+export function RowActions({ actions, target, waiting }: { actions: StepActions; target: StepDialogTarget; waiting: boolean }) {
   const dialogs = useStepDialogs()
   const menu = usePopover()
   const ref = target.itemReference

@@ -14,7 +14,11 @@ export interface ItemFormItem {
   id: string
 }
 
-export type ItemFormRequest = { mode: 'create' } | { mode: 'edit'; item: ItemFormItem }
+/** `keyDate` opens the "Update {key date name}" dialog (Task 18's KeyDateDialog). */
+export type ItemFormRequest =
+  | { mode: 'create' }
+  | { mode: 'edit'; item: ItemFormItem }
+  | { mode: 'keyDate'; item: ItemFormItem }
 
 export interface ItemFormLauncher {
   openItemForm(request: ItemFormRequest): void

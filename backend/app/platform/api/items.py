@@ -1,6 +1,7 @@
 """Items and the actions on their steps."""
 
 import uuid
+from datetime import date
 
 from fastapi import Depends, Query, status
 from sqlalchemy.orm import Session
@@ -14,11 +15,12 @@ from app.platform.errors import NotFound
 from app.platform.items import manage
 from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
-from app.platform.items.models import Item, StepInstance
+from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.org.models import Person
-from app.platform.views.item_detail import item_detail
+from app.platform.views.common import overdue_days, risk_for
+from app.platform.views.item_detail import StepContext, item_detail, step_context
 from app.platform.views.items_list import item_display_status, list_items
-from app.platform.workflow.models import Step
+from app.platform.workflow.models import Stage, Step
 
 router = platform_api_router()
 TAGS = ["platform: items"]
@@ -27,8 +29,16 @@ TAGS = ["platform: items"]
 WORKER = require("1")
 
 
-def instance_out(s: Session, inst: StepInstance, step: Step | None = None) -> sc.StepInstanceOut:
+def instance_out(
+    s: Session, inst: StepInstance, step: Step | None = None, ctx: StepContext | None = None
+) -> sc.StepInstanceOut:
     step = step or s.get(Step, inst.step_id)
+    if ctx is None:
+        ctx = step_context(s, s.get(Item, inst.item_id), [step.id])
+    stage = s.get(Stage, step.stage_id)
+    owner = s.get(Person, inst.owner_person_id) if inst.owner_person_id else None
+    active = inst.status in ACTIVE_STEP_STATUSES
+    rework = ctx.rework.get(step.name) if active else None
     return sc.StepInstanceOut(
         instance_id=inst.id, step_id=step.id, step_key=step.key, step_name=step.name,
         status=inst.status, owner_person_id=inst.owner_person_id, owner_source=inst.owner_source,
@@ -37,20 +47,47 @@ def instance_out(s: Session, inst: StepInstance, step: Step | None = None) -> sc
         on_behalf_reason=inst.on_behalf_reason, backdated=inst.backdated, values=inst.values,
         escalation_level=inst.escalation_level, lock_version=inst.lock_version,
         waiting_party_label=manage.option_label(s, inst.waiting_party_value_id),
-        waiting_expected_on=inst.waiting_expected_on,
+        waiting_expected_on=inst.waiting_expected_on, waiting_since=inst.waiting_since,
+        owner_role_id=step.owner_role_id, alternate_role_id=step.alternate_role_id,
+        optional=step.optional, automatic=step.automatic, critical=step.critical, kit=step.kit,
+        department_id=step.department_id, position=step.position,
+        after_keys=list(step.after_keys or []),
+        stage_key=stage.key, stage_name=stage.name, stage_position=stage.position,
+        fields=[
+            sc.StepFieldOut(key=f.key, label=f.label, type=f.type,
+                            option_list_id=f.option_list_id, position=f.position)
+            for f in ctx.fields.get(step.id, [])
+        ],
+        owner_name=owner.full_name if owner else None,
+        overdue_days=(
+            overdue_days(ctx.cal, ctx.workspace, inst.target_date, ctx.today) if active else 0
+        ),
+        rework_by=rework[0] if rework else None,
+        rework_reason=rework[1] if rework else None,
     )
 
 
-def item_out(s: Session, item_id: uuid.UUID) -> sc.ItemOut:
+def _change_limit(on_time: dict | None) -> int | None:
+    limit = (on_time or {}).get("max_key_date_changes")
+    return int(limit) if limit is not None else None
+
+
+def item_out(s: Session, item_id: uuid.UUID, today: date | None = None) -> sc.ItemOut:
     detail = item_detail(s, item_id)
     item = detail.item
+    ctx = step_context(s, item, [step.id for _, step in detail.steps], today=today)
+    steps = [instance_out(s, inst, step, ctx) for inst, step in detail.steps]
+    active = [st for st in steps if st.status in ACTIVE_STEP_STATUSES]
     return sc.ItemOut(
         id=item.id, workspace_id=item.workspace_id, version_id=item.version_id,
         reference=item.reference, branch_id=item.branch_id, values=item.values,
         key_date=item.key_date, key_date_changes=item.key_date_changes, deadline=item.deadline,
         status=item.status, created_at=item.created_at, created_by=item.created_by,
-        steps=[instance_out(s, inst, step) for inst, step in detail.steps],
-        display_status=item_display_status(s, item.id),
+        steps=steps,
+        display_status=item_display_status(s, item.id, today=today),
+        risk=risk_for(max((st.escalation_level for st in active), default=0)),
+        days_late=max((st.overdue_days for st in active), default=0),
+        key_date_change_limit=_change_limit(ctx.workspace.on_time),
     )
 
 

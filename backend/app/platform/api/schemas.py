@@ -317,6 +317,41 @@ class StepInstanceOut(BaseModel):
     lock_version: int
     waiting_party_label: str | None
     waiting_expected_on: date | None
+    waiting_since: date | None
+    # The instance's own step (its workflow version), so the item page works out
+    # actions and groups steps even after the workflow is republished with new ids.
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    optional: bool
+    automatic: bool
+    critical: bool
+    kit: str | None
+    department_id: uuid.UUID
+    position: int
+    after_keys: list[str]
+    stage_key: str
+    stage_name: str
+    stage_position: int
+    fields: list["StepFieldOut"]
+    owner_name: str | None
+    # Working (or calendar) days past the target, by the workspace's on-time rule.
+    overdue_days: int
+    # Set while the step is in progress after being reopened or sent back to.
+    rework_by: str | None
+    rework_reason: str | None
+
+
+class StepFieldOut(BaseModel):
+    """A completion field of the instance's own step."""
+
+    key: str
+    label: str
+    type: str
+    option_list_id: uuid.UUID | None
+    position: int
+
+
+StepInstanceOut.model_rebuild()
 
 
 # The item's status for badges, by the same rule as the list's ``due`` filter.
@@ -338,6 +373,11 @@ class ItemOut(BaseModel):
     created_by: uuid.UUID | None
     steps: list[StepInstanceOut]
     display_status: DisplayStatus
+    # As on the list: from the worst escalation level and the most overdue open step.
+    risk: Literal["low", "medium", "high", "critical"]
+    days_late: int
+    # The on-time rule's limit on key date changes (admins may go past it); None when unlimited.
+    key_date_change_limit: int | None
 
 
 class OpenStepOut(_Out):
