@@ -7,6 +7,7 @@
  * workspace prefix refreshes them all.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { z } from 'zod'
 import { apiFetch } from '../client'
 import type { Step, StepInstance } from '../types'
 
@@ -189,10 +190,11 @@ export interface AuditEntry {
 
 export const itemKey = (workspaceId: string, itemId: string) => ['ws', workspaceId, 'items', 'detail', itemId] as const
 
-export function useItem(workspaceId: string, itemId: string) {
+export function useItem(workspaceId: string, itemId: string, enabled = true) {
   return useQuery({
     queryKey: itemKey(workspaceId, itemId),
     queryFn: () => apiFetch<ItemDetail>(`/items/${itemId}`),
+    enabled,
   })
 }
 
@@ -251,3 +253,39 @@ export function useWorkflow(workspaceId: string) {
     staleTime: 5 * 60_000,
   })
 }
+
+// --- Creating and changing items ------------------------------------------------------------
+
+/** `audit_entry.reason` is String(1000) and `manage._reason` refuses longer reasons. */
+const MAX_KEY_DATE_REASON = 1000
+
+/** `ItemCreate`: the branch and the `on_create` values (blank optional values left out). */
+export const itemCreateBody = z.strictObject({
+  branch_id: z.string().min(1),
+  values: z.record(z.string(), z.unknown()),
+})
+
+/** `ItemEdit`: the values to change; keys left out keep their value, an empty value clears one. */
+export const itemEditBody = z.strictObject({ values: z.record(z.string(), z.unknown()) })
+
+/** `KeyDateIn`: the new date and a reason (trimmed, 1 to 1000 characters). */
+export const keyDateBody = z.strictObject({
+  new_date: z.iso.date(),
+  reason: z.string().trim().min(1).max(MAX_KEY_DATE_REASON),
+})
+
+export type ItemCreateBody = z.infer<typeof itemCreateBody>
+export type ItemEditBody = z.infer<typeof itemEditBody>
+export type KeyDateBody = z.infer<typeof keyDateBody>
+
+/** `POST /workspaces/{id}/items` (level 2 and above). Replies with the new item and its opened steps. */
+export const createItem = (workspaceId: string, body: ItemCreateBody) =>
+  apiFetch<ItemDetail>(`/workspaces/${workspaceId}/items`, { method: 'POST', body: itemCreateBody.parse(body) })
+
+/** `PUT /items/{id}` (level 2 and above): the item's own values, never the key date or the branch. 409 when closed. */
+export const editItem = (itemId: string, body: ItemEditBody) =>
+  apiFetch<ItemDetail>(`/items/${itemId}`, { method: 'PUT', body: itemEditBody.parse(body) })
+
+/** `PUT /items/{id}/key-date`: an administrator, or a head of a department with a step on the item, under the limit. */
+export const changeKeyDate = (itemId: string, body: KeyDateBody) =>
+  apiFetch<ItemDetail>(`/items/${itemId}/key-date`, { method: 'PUT', body: keyDateBody.parse(body) })

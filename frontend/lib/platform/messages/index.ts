@@ -10,6 +10,7 @@ import forms from './en/forms'
 import insights from './en/insights'
 import item from './en/item'
 import items from './en/items'
+import itemForm from './en/item-form'
 import metrics from './en/metrics'
 import signIn from './en/sign-in'
 import steps from './en/steps'
@@ -31,7 +32,7 @@ export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
   return out
 }
 
-const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights, metrics, work, items, item, steps)
+const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights, metrics, work, items, item, steps, itemForm)
 
 const plurals = new Intl.PluralRules('en')
 
