@@ -1,10 +1,14 @@
-/**
- * Items in a workspace. Task 9 adds the header search, Task 14 the published
- * workflow; the list and item page follow in later tasks.
+﻿/**
+ * Items in a workspace: the header search, the items list, one item and its
+ * activity, and the published workflow.
+ *
+ * Every key sits under `['ws', workspaceId]` (the list and the item under
+ * `['ws', workspaceId, 'items', ...]`), so a step action that invalidates the
+ * workspace prefix refreshes them all.
  */
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { apiFetch } from '../client'
-import type { Step } from '../types'
+import type { Step, StepInstance } from '../types'
 
 /** One open step on a list row (`OpenStepOut`). */
 export interface OpenStepRow {
@@ -48,6 +52,100 @@ export const SEARCH_PAGE_SIZE = 6
 export function searchItems(workspaceId: string, q: string, branchId: string | null): Promise<ItemPage> {
   return apiFetch<ItemPage>(`/workspaces/${workspaceId}/items`, {
     query: { q, page_size: SEARCH_PAGE_SIZE, branch_id: branchId },
+  })
+}
+
+// --- The items list, `GET /workspaces/{id}/items` -------------------------------------------
+
+/** `soon`: an open step due within a day and none overdue. `overdue`: an open step past its target. */
+export type ItemsDue = 'soon' | 'overdue'
+
+export interface ItemsFilter {
+  branchId: string | null
+  q: string
+  due: ItemsDue | null
+  page: number
+  pageSize: number
+}
+
+export const itemsKey = (workspaceId: string, { branchId, q, due, page, pageSize }: ItemsFilter) =>
+  ['ws', workspaceId, 'items', 'list', branchId, q, due, page, pageSize] as const
+
+/** Open items only, worst escalation first, then the earliest target date. */
+export const getItems = (workspaceId: string, { branchId, q, due, page, pageSize }: ItemsFilter) =>
+  apiFetch<ItemPage>(`/workspaces/${workspaceId}/items`, {
+    query: { status: 'open', branch_id: branchId, q: q || null, due, page, page_size: pageSize, sort: 'risk' },
+  })
+
+/** Keeps the last page on screen while another search, filter or page loads. */
+export function useItems(workspaceId: string, filter: ItemsFilter) {
+  return useQuery({
+    queryKey: itemsKey(workspaceId, filter),
+    queryFn: () => getItems(workspaceId, filter),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** How many open items match, for the status filter's counts (one row is fetched). */
+export function useItemCount(workspaceId: string, filter: Pick<ItemsFilter, 'branchId' | 'q' | 'due'>) {
+  const full: ItemsFilter = { ...filter, page: 1, pageSize: 1 }
+  return useQuery({
+    queryKey: itemsKey(workspaceId, full),
+    queryFn: () => getItems(workspaceId, full),
+    select: (page) => page.total,
+    placeholderData: keepPreviousData,
+  })
+}
+
+// --- One item, `GET /items/{id}` and `GET /items/{id}/activity` ------------------------------
+
+/** `ItemOut`: the item with every step instance of its own workflow version. */
+export interface ItemDetail {
+  id: string
+  workspace_id: string
+  version_id: string
+  reference: string
+  branch_id: string
+  values: Record<string, unknown>
+  key_date: string | null
+  key_date_changes: number
+  deadline: string | null
+  status: string
+  created_at: string
+  created_by: string | null
+  steps: StepInstance[]
+}
+
+/** `AuditEntryOut`: one audit entry for the item or one of its steps. */
+export interface AuditEntry {
+  id: string
+  at: string
+  actor_person_id: string | null
+  actor_label: string
+  area: string
+  entity: string
+  entity_id: string | null
+  entity_label: string
+  action: string
+  changes: Record<string, unknown>[]
+  reason: string | null
+  workspace_id: string | null
+}
+
+export const itemKey = (workspaceId: string, itemId: string) => ['ws', workspaceId, 'items', 'detail', itemId] as const
+
+export function useItem(workspaceId: string, itemId: string) {
+  return useQuery({
+    queryKey: itemKey(workspaceId, itemId),
+    queryFn: () => apiFetch<ItemDetail>(`/items/${itemId}`),
+  })
+}
+
+/** Audit entries for the item and its steps, newest first. */
+export function useItemActivity(workspaceId: string, itemId: string, limit = 50) {
+  return useQuery({
+    queryKey: ['ws', workspaceId, 'items', 'activity', itemId, limit] as const,
+    queryFn: () => apiFetch<AuditEntry[]>(`/items/${itemId}/activity`, { query: { limit } }),
   })
 }
 

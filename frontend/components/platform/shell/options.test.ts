@@ -1,5 +1,5 @@
 import type { OptionList } from '@/lib/platform/api/types'
-import { escalationLabel } from './options'
+import { escalationLabel, riskLabel } from './options'
 
 const none = () => undefined
 
@@ -31,4 +31,17 @@ it('reads the option list by position', () => {
   expect(escalationLabel(withList, 1)).toEqual({ label: 'Due soon', colour: '#6B7280' })
   expect(escalationLabel(withList, 3)).toEqual({ label: 'Head of department', colour: '#F97316' })
   expect(escalationLabel(withList, 4)).toEqual({ label: 'Board', colour: '#DC2626' })
+})
+
+it('reads risk labels from the risk_level list, falling back to the template defaults', () => {
+  expect(riskLabel(none, 'high')).toEqual({ label: 'High', colour: '#F97316' })
+  const risk: OptionList = {
+    ...list,
+    key: 'risk_level',
+    values: [
+      { id: 'r0', label: 'Calm', position: 0, archived_at: null, colour: null },
+      { id: 'r3', label: 'Severe', position: 3, archived_at: null, colour: '#000000' },
+    ],
+  }
+  expect(riskLabel((key) => (key === 'risk_level' ? risk : undefined), 'low').label).toBe('Calm')
 })

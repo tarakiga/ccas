@@ -37,6 +37,11 @@ const shell = {
   'shell.status.cancelled': 'Cancelled',
   'shell.status.atRisk': 'At risk',
   'shell.status.delayed': 'Delayed',
+  // Template defaults for the `risk_level` list, by position.
+  'shell.risk.0': 'Low',
+  'shell.risk.1': 'Medium',
+  'shell.risk.2': 'High',
+  'shell.risk.3': 'Critical',
 
   'shell.branch.label': 'Branch',
   'shell.branch.all': 'All branches',

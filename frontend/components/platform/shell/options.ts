@@ -60,6 +60,19 @@ export function statusOption(optionByKey: Lookup, key: StatusKey): OptionLabel {
     : { label: t(`shell.status.${key}`), colour: STATUS_DEFAULT_COLOURS[index] }
 }
 
+// Positions in the `risk_level` list (template order).
+const RISK_INDEX = { low: 0, medium: 1, high: 2, critical: 3 } as const
+const RISK_DEFAULT_COLOURS = ['#10B981', '#F59E0B', '#F97316', '#DC2626']
+
+/** The label and colour of an item's risk, from the `risk_level` list. */
+export function riskLabel(optionByKey: Lookup, risk: ItemRow['risk']): OptionLabel {
+  const index = RISK_INDEX[risk] ?? 0
+  const value = valueAt(optionByKey, 'risk_level', index)
+  return value
+    ? { label: value.label, colour: value.colour }
+    : { label: t(`shell.risk.${index}`), colour: RISK_DEFAULT_COLOURS[index] }
+}
+
 /** The item's status badge, from the `item_status` list. */
 export function itemStatusLabel(optionByKey: Lookup, row: Pick<ItemRow, 'status' | 'days_late' | 'risk'>): OptionLabel {
   const key = statusKey(row)

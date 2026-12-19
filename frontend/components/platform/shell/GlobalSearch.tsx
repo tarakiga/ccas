@@ -13,7 +13,8 @@ import { itemStatusLabel } from './options'
 
 export const SEARCH_DEBOUNCE_MS = 300
 
-function useDebounced<T>(value: T, ms: number): T {
+/** `value`, once it has stayed the same for `ms`. */
+export function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
     const id = setTimeout(() => setDebounced(value), ms)
