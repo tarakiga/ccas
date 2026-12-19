@@ -12,7 +12,7 @@ from app.platform.errors import NotFound
 from app.platform.items.manage import option_labels
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Person
-from app.platform.views.common import rework_notes, workspace_and_calendar
+from app.platform.views.common import rework_notes, waiting_cap, workspace_and_calendar
 from app.platform.workflow.models import FieldDefinition, Stage, Step
 from app.platform.workspaces.models import Workspace
 
@@ -51,6 +51,8 @@ class StepContext:
     stages: dict[uuid.UUID, Stage]
     owner_names: dict[uuid.UUID, str]
     waiting_labels: dict[uuid.UUID, str]
+    # The ladder's waiting cap, for ``step_overdue_days``.
+    waiting_cap: int
 
 
 def step_context(
@@ -87,4 +89,5 @@ def step_context(
         workspace=workspace, cal=cal, today=today, rework=rework_notes(s, item.id),
         fields=fields, stages=stages, owner_names=owner_names,
         waiting_labels=option_labels(s, (inst.waiting_party_value_id for inst, _ in steps)),
+        waiting_cap=waiting_cap(s, workspace),
     )

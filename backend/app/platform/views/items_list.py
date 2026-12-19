@@ -15,10 +15,13 @@ from app.platform.views.common import (
     MAX_PAGE_SIZE,
     Page,
     like_pattern,
+    overdue_condition,
     overdue_cutoff,
-    overdue_days,
     risk_for,
     soon_limit,
+    step_overdue_days,
+    waited_past,
+    waiting_cap,
     workspace_and_calendar,
 )
 from app.platform.workflow.models import Step
@@ -72,8 +75,9 @@ def list_items(
     today: date | None = None,
 ) -> Page[ItemRow]:
     """``q`` matches the reference, field values, and the names and owners of open
-    steps. ``due``: ``overdue`` has an open step past its target (``overdue_days`` >= 1);
-    ``soon`` has one due within one counted day and none overdue."""
+    steps. ``due``: ``overdue`` has an overdue step (``step_overdue_days`` >= 1: an open
+    step past its target, or a waiting step past the waiting cap); ``soon`` has an open
+    step due within one counted day and none overdue."""
     if sort not in SORTS:
         raise ValidationFailed({"sort": f"must be one of {', '.join(SORTS)}"})
     if due is not None and due not in DUES:
@@ -114,7 +118,8 @@ def list_items(
                 Step.department_id == department_id,
             )
         )
-    overdue, soon = _due_conditions(cal, workspace, today)
+    cap = waiting_cap(s, workspace)
+    overdue, soon = _due_conditions(cal, workspace, today, cap)
     if due is not None:
         conditions.append(overdue if due == "overdue" else soon)
     if q:
@@ -159,7 +164,7 @@ def list_items(
         .limit(page_size)
         .offset((page - 1) * page_size)
     ).all()
-    steps = _open_steps(s, [item.id for item, _, _, _ in rows], cal, workspace, today)
+    steps = _open_steps(s, [item.id for item, _, _, _ in rows], cal, workspace, today, cap)
     return Page(
         items=[
             ItemRow(
@@ -176,13 +181,14 @@ def list_items(
     )
 
 
-def _due_conditions(cal, workspace, today):
+def _due_conditions(cal, workspace, today, cap):
     """``(overdue, soon)``: the SQL conditions on ``Item`` behind both the ``due`` filter
     and ``display_status``, so the two cannot disagree.
 
-    ``overdue``: an open item with an open or waiting step past its target
-    (``overdue_days`` >= 1). ``soon``: not overdue, and such a step is due within one
-    counted day."""
+    ``overdue``: an open item with an overdue step by the one rule
+    (``overdue_condition``: an open step past its target, or a waiting step past the
+    waiting ``cap``). ``soon``: not overdue, and an open step is due within one counted
+    day (a waiting step's clock is paused)."""
     cutoff = overdue_cutoff(cal, workspace, today)
 
     def active_step_exists(*where):
@@ -193,8 +199,11 @@ def _due_conditions(cal, workspace, today):
             *where,
         )
 
-    overdue = active_step_exists(StepInstance.target_date < cutoff)
+    overdue = active_step_exists(
+        overdue_condition(cutoff, waited_past(cal, workspace, today, cap))
+    )
     soon = ~overdue & active_step_exists(
+        StepInstance.status == "open",
         StepInstance.target_date >= cutoff,
         StepInstance.target_date <= soon_limit(cal, workspace, today),
     )
@@ -219,11 +228,11 @@ def item_display_status(s: Session, item_id: uuid.UUID, today: date | None = Non
     workspace, cal = workspace_and_calendar(s, item.workspace_id)
     if today is None:
         today = local_date(cal, datetime.now(timezone.utc))
-    overdue, soon = _due_conditions(cal, workspace, today)
+    overdue, soon = _due_conditions(cal, workspace, today, waiting_cap(s, workspace))
     return s.scalar(select(_display_status(overdue, soon)).where(Item.id == item_id))
 
 
-def _open_steps(s, item_ids, cal, workspace, today) -> dict[uuid.UUID, list[OpenStep]]:
+def _open_steps(s, item_ids, cal, workspace, today, cap) -> dict[uuid.UUID, list[OpenStep]]:
     """Open and waiting steps of the page's open items, in workflow order (one query)."""
     if not item_ids:
         return {}
@@ -246,7 +255,7 @@ def _open_steps(s, item_ids, cal, workspace, today) -> dict[uuid.UUID, list[Open
         result.setdefault(inst.item_id, []).append(OpenStep(
             instance_id=inst.id, step_name=step_name, department_name=dept_name,
             owner_name=owner_name,
-            overdue_days=overdue_days(cal, workspace, inst.target_date, today),
+            overdue_days=step_overdue_days(cal, workspace, inst, today, cap),
             level=inst.escalation_level, waiting=inst.status == "waiting_external",
         ))
     return result

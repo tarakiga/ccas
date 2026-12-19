@@ -144,11 +144,47 @@ def waited_past(cal: WorkCalendar, workspace: Workspace, today: date, cap: int) 
     return day
 
 
+def waiting_cap(s: Session, workspace: Workspace) -> int:
+    """The ladder's waiting cap for ``workspace`` (organisation, then workspace override)."""
+    # Imported here: the ladder module imports this one.
+    from app.platform.escalation.ladder import ladder_for
+    from app.platform.tenancy.models import Organisation
+
+    return ladder_for(s.get(Organisation, workspace.organisation_id), workspace).waiting_cap_days
+
+
+def step_overdue_days(
+    cal: WorkCalendar, workspace: Workspace, inst: StepInstance, today: date, cap: int
+) -> int:
+    """How many days one step is overdue: the one rule every screen uses.
+
+    An open step: days past its target (``overdue_days``). A waiting step: its clock
+    is paused, so only the days waited beyond the ladder's ``cap`` count. Any other
+    status: 0. Never negative.
+    """
+    if inst.status == "open":
+        return overdue_days(cal, workspace, inst.target_date, today)
+    if inst.status == "waiting_external" and inst.waiting_since is not None:
+        waited = days_between(cal, inst.waiting_since, today, workspace.on_time["mode"])
+        return max(waited - cap, 0)
+    return 0
+
+
+def overdue_condition(cutoff: date, waited_past_day: date):
+    """The SQL form of ``step_overdue_days(...) >= 1`` on ``StepInstance``: an open step
+    with a target before ``cutoff`` (see ``overdue_cutoff``), or a waiting step waiting
+    since ``waited_past_day`` or earlier (see ``waited_past``)."""
+    return or_(
+        (StepInstance.status == "open") & (StepInstance.target_date < cutoff),
+        (StepInstance.status == "waiting_external")
+        & (StepInstance.waiting_since <= waited_past_day),
+    )
+
+
 def overdue_rows(s, workspace, cal, today, active, cutoff, *, waited_past, cap) -> list[dict]:
     """Open steps past their target, and waiting steps that have passed the waiting cap
     (overdue by the days waited beyond it). Most overdue first."""
     owner = aliased(Person)
-    mode = workspace.on_time["mode"]
     rows = s.execute(
         select(StepInstance, Item, Step, Stage.key, Department.name, owner.full_name)
         .join(Item, Item.id == StepInstance.item_id)
@@ -156,23 +192,13 @@ def overdue_rows(s, workspace, cal, today, active, cutoff, *, waited_past, cap) 
         .join(Stage, Stage.id == Step.stage_id)
         .join(Department, Department.id == Step.department_id)
         .outerjoin(owner, owner.id == StepInstance.owner_person_id)
-        .where(
-            *active,
-            or_(
-                (StepInstance.status == "open") & (StepInstance.target_date < cutoff),
-                (StepInstance.status == "waiting_external")
-                & (StepInstance.waiting_since <= waited_past),
-            ),
-        )
+        .where(*active, overdue_condition(cutoff, waited_past))
         .order_by(Item.reference, Step.position, Step.key)
     ).all()
     result = []
     for inst, item, step, stage_key, dept_name, owner_name in rows:
         capped = inst.status == "waiting_external"
-        days = (
-            days_between(cal, inst.waiting_since, today, mode) - cap
-            if capped else overdue_days(cal, workspace, inst.target_date, today)
-        )
+        days = step_overdue_days(cal, workspace, inst, today, cap)
         result.append({
             "instance_id": inst.id, "item_id": item.id, "item_reference": item.reference,
             "item_values": item.values, "step_name": step.name,

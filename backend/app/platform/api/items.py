@@ -18,7 +18,7 @@ from app.platform.items.complete import complete_step
 from app.platform.items.create import create_item
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.org.models import Person
-from app.platform.views.common import overdue_days, risk_for
+from app.platform.views.common import risk_for, step_overdue_days
 from app.platform.views.item_detail import StepContext, item_detail, step_context
 from app.platform.views.items_list import item_display_status, list_items
 from app.platform.workflow.models import Step
@@ -65,9 +65,7 @@ def instance_out(
             for f in ctx.fields.get(step.id, [])
         ],
         owner_name=ctx.owner_names.get(inst.owner_person_id),
-        overdue_days=(
-            overdue_days(ctx.cal, ctx.workspace, inst.target_date, ctx.today) if active else 0
-        ),
+        overdue_days=step_overdue_days(ctx.cal, ctx.workspace, inst, ctx.today, ctx.waiting_cap),
         rework_by=rework[0] if rework else None,
         rework_reason=rework[1] if rework else None,
     )

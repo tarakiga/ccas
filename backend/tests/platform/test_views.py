@@ -126,7 +126,8 @@ def test_my_work_orders_by_overdue(db, ws, org, omar, items):
     i1, i2, i3 = items
     set_inst(db, i1, "ops_a", target_date=MON)  # 4 working days overdue
     set_inst(db, i2, "ops_a", target_date=WED)  # 2
-    set_inst(db, i3, "ops_a", target_date=MON, status="waiting_external")  # 4, waiting
+    # Waiting since Tuesday: its clock is paused and the waiting cap is not passed: 0.
+    set_inst(db, i3, "ops_a", target_date=MON, status="waiting_external", waiting_since=TUE)
     set_inst(db, i1, "ops_b", target_date=TODAY)  # 0
     set_inst(db, i2, "ops_b", status="done", done_on=TUE)  # not work any more
     set_inst(db, i3, "ops_b", target_date=LATER)  # not yet due: 0, never negative
@@ -137,8 +138,9 @@ def test_my_work_orders_by_overdue(db, ws, org, omar, items):
     got = [(r.item_reference, r.step_name, r.overdue_days, r.waiting) for r in rows]
     assert got[:3] == [
         (i1.reference, "Pack", 4, False),
-        (i3.reference, "Pack", 4, True),
         (i2.reference, "Pack", 2, False),
+        # Ties keep the target date order.
+        (i3.reference, "Pack", 0, True),
     ]
     assert {(r.item_reference, r.step_name) for r in rows[3:]} == {
         (i1.reference, "Ship"), (i3.reference, "Ship"),

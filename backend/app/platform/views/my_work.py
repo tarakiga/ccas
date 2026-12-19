@@ -12,7 +12,12 @@ from app.platform.errors import Forbidden, ValidationFailed
 from app.platform.items.manage import option_labels
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.org.models import Department, Person, Role
-from app.platform.views.common import overdue_days, reworked_steps, workspace_and_calendar
+from app.platform.views.common import (
+    reworked_steps,
+    step_overdue_days,
+    waiting_cap,
+    workspace_and_calendar,
+)
 from app.platform.workflow.models import Step
 
 SCOPES = ("mine", "department", "all")
@@ -69,6 +74,7 @@ def work_rows(
     One joined query for the rows, then one each for waiting labels and rework.
     """
     workspace, cal = workspace_and_calendar(s, workspace_id)
+    cap = waiting_cap(s, workspace)
     owner = aliased(Person)
     conditions = [
         StepInstance.status.in_(ACTIVE_STEP_STATUSES),
@@ -114,7 +120,7 @@ def work_rows(
             step_name=step.name, department_id=step.department_id, department_name=dept_name,
             owner_person_id=inst.owner_person_id, owner_name=owner_name,
             owner_source=inst.owner_source, target_date=inst.target_date,
-            overdue_days=overdue_days(cal, workspace, inst.target_date, today),
+            overdue_days=step_overdue_days(cal, workspace, inst, today, cap),
             level=inst.escalation_level, waiting=waiting,
             waiting_party_label=labels.get(inst.waiting_party_value_id),
             waiting_expected_on=inst.waiting_expected_on, status=status,

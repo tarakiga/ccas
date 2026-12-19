@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session, aliased
 from app.platform.calendar import calendar_for
 from app.platform.errors import NotFound
 from app.platform.escalation.models import Alert
-from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
+from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Department, Person
-from app.platform.views.common import overdue_days
+from app.platform.views.common import step_overdue_days, waiting_cap
 from app.platform.workflow.models import Step
 from app.platform.workspaces.models import Workspace
 
@@ -30,7 +30,7 @@ class AlertRow:
     step_name: str
     department_name: str
     owner_name: str | None
-    # Working days the step is overdue today (0 once it is finished).
+    # Days the step is overdue today by ``step_overdue_days`` (0 once it is finished).
     overdue_days: int
     branch_id: uuid.UUID
     acknowledged_by_me: bool
@@ -82,15 +82,16 @@ def alert_rows(
         .order_by(Alert.created_at.desc(), Alert.level.desc(), Alert.id)
     ).all()
     calendars: dict = {}
+    caps: dict = {}
     result = []
     for alert, inst, item, workspace, step_name, dept_name, owner_name in rows:
         cal = calendars.get(alert.organisation_id)
         if cal is None:
             cal = calendars[alert.organisation_id] = calendar_for(s, alert.organisation_id)
-        late = (
-            overdue_days(cal, workspace, inst.target_date, today)
-            if inst.status in ACTIVE_STEP_STATUSES else 0
-        )
+        cap = caps.get(workspace.id)
+        if cap is None:
+            cap = caps[workspace.id] = waiting_cap(s, workspace)
+        late = step_overdue_days(cal, workspace, inst, today, cap)
         result.append(AlertRow(
             id=alert.id, instance_id=alert.instance_id, item_id=alert.item_id,
             level=alert.level, opened_at=alert.opened_at, created_at=alert.created_at,

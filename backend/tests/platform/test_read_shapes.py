@@ -25,6 +25,7 @@ from app.platform.items.manage import reopen_step
 from app.platform.items.models import StepInstance
 from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.rls import set_tenant
+from app.platform.views.insights import insights
 from app.platform.views.items_list import item_display_status, list_items
 from app.platform.views.my_work import unowned_work, work_list
 from app.platform.workflow import drafts
@@ -630,3 +631,54 @@ def test_notify_skips_email_when_email_alerts_off(db, org, ws, omar, items):
     recipients = set(db.scalars(select(Alert.recipient_person_id)))
     assert {omar.id, ada.id} <= recipients
 
+
+
+# --- one overdue rule for waiting steps -------------------------------------------------------
+
+
+def test_waiting_step_is_overdue_only_past_the_waiting_cap_everywhere(db, org, ws, omar, items):
+    """A waiting step counts as overdue by the days waited beyond the ladder's waiting
+    cap (5 working days by default), never by its target: the items list, the due
+    filter, My work, the item page, alerts and Bottlenecks agree."""
+    i1, i2, _ = items
+    # Past its target, but waiting 3 working days (inside the cap).
+    inside = set_inst(db, i1, "ops_a", status="waiting_external", target_date=MON,
+                      waiting_since=TUE)
+    # Waiting since a Monday two weeks back: past the cap.
+    past = set_inst(db, i2, "ops_a", status="waiting_external", target_date=MON,
+                    waiting_since=date(2026, 12, 21))
+    _alert(db, org, inside, omar, 1)
+    _alert(db, org, past, omar, 2)
+
+    board = insights(db, workspace_id=ws.id, today=TODAY)
+    overdue_ids = {r["instance_id"]: r["overdue_days"] for r in board.overdue}
+    assert inside.id not in overdue_ids
+    days = overdue_ids[past.id]
+    assert days >= 1
+
+    rows = {r.id: r for r in list_items(db, workspace_id=ws.id, today=TODAY).items}
+    assert (rows[i1.id].display_status, rows[i1.id].days_late) == ("open", 0)
+    assert (rows[i2.id].display_status, rows[i2.id].days_late) == ("overdue", days)
+    pack = {st.instance_id: st.overdue_days for r in rows.values() for st in r.open_steps}
+    assert (pack[inside.id], pack[past.id]) == (0, days)
+    overdue = list_items(db, workspace_id=ws.id, due="overdue", today=TODAY)
+    assert [r.id for r in overdue.items] == [i2.id]
+    # Waiting steps are never "due soon" either; their clock is paused.
+    assert i1.id not in {r.id for r in list_items(db, workspace_id=ws.id, due="soon",
+                                                   today=TODAY).items}
+    assert item_display_status(db, i1.id, today=TODAY) == "open"
+    assert item_display_status(db, i2.id, today=TODAY) == "overdue"
+
+    work = {r.instance_id: r.overdue_days for r in work_list(db, viewer=omar,
+                                                            workspace_id=ws.id, today=TODAY)}
+    assert (work[inside.id], work[past.id]) == (0, days)
+
+    for item, instance, expected in ((i1, inside, 0), (i2, past, days)):
+        out = item_out(db, item.id, today=TODAY)
+        step = next(st for st in out.steps if st.instance_id == instance.id)
+        assert step.overdue_days == expected
+        assert out.days_late == expected
+
+    late = {r.instance_id: r.overdue_days for r in alert_rows(db, person_id=omar.id,
+                                                             today=TODAY)}
+    assert (late[inside.id], late[past.id]) == (0, days)
