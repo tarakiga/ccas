@@ -8,8 +8,8 @@
 import { useMemo } from 'react'
 import { FormDialog } from '@/components/platform/forms/FormDialog'
 import { MAX_REASON, setWaiting, type WaitingBody } from '@/lib/platform/api/endpoints/steps'
+import { todayIn } from '@/lib/platform/api/endpoints/work'
 import type { FieldSpec, FormValues, SectionSpec } from '@/lib/platform/forms/types'
-import { todayIso } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
 import { addDays, listOptions, Notice, type StepDialogContext } from './shared'
 
@@ -17,7 +17,8 @@ export const EXPECTED_DAYS = 3
 
 export function WaitingDialog({ ctx }: { ctx: StepDialogContext }) {
   const { session, step } = ctx
-  const today = todayIso()
+  // The API checks dates against today in the organisation's time zone, not the browser's.
+  const today = todayIn(session.format.timeZone)
   const options = useMemo(() => listOptions(session, 'waiting_on'), [session])
 
   const sections = useMemo<SectionSpec[]>(() => {

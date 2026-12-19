@@ -16,9 +16,9 @@ import { FormDialog } from '@/components/platform/forms/FormDialog'
 import { SegmentedControl } from '@/components/platform/ui/SegmentedControl'
 import type { ItemStep, StepField } from '@/lib/platform/api/endpoints/items'
 import { completeStep, MAX_REASON, skipStep, usePeople, type CompleteBody, type Opened, type SkipBody } from '@/lib/platform/api/endpoints/steps'
+import { todayIn } from '@/lib/platform/api/endpoints/work'
 import { LONG_TEXT_MAX, NUMBER_MIN, TEXT_MAX } from '@/lib/platform/forms/limits'
 import type { FieldSpec, FormValues, SectionSpec } from '@/lib/platform/forms/types'
-import { todayIso } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
 import type { Session } from '@/lib/platform/session/useSession'
 import {
@@ -124,7 +124,8 @@ export function CompleteDialog({ ctx, initialMode }: { ctx: StepDialogContext; i
   // Ruling R7: level 1 completes as of today, never backdated and never on behalf.
   const showDate = session.level !== '1'
   const overdue = step.overdue_days > 0
-  const today = todayIso()
+  // The API checks dates against today in the organisation's time zone, not the browser's.
+  const today = todayIn(session.format.timeZone)
 
   const needsPeople = step.fields.some((f) => f.type === 'person')
   const peopleQuery = usePeople(needsPeople && mode === 'complete')

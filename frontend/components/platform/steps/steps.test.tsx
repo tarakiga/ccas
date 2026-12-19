@@ -16,10 +16,14 @@ jest.mock('@/lib/platform/api/client', () => ({
 import { ApiError } from '@/lib/platform/api/client'
 import type { ItemDetail, ItemStep } from '@/lib/platform/api/endpoints/items'
 import type { Department, Me, OptionList, Role } from '@/lib/platform/api/types'
+import { todayIn } from '@/lib/platform/api/endpoints/work'
 import { todayIso } from '@/lib/platform/forms/validate'
 import type { Level } from '@/lib/platform/permissions'
 import { makeSession, SessionWrapper } from '@/lib/platform/session/testing'
 import { StepDialogsProvider, useStepDialogs, type StepDialogTarget } from './StepDialogs'
+
+/** Today in the test organisation's time zone (UTC), as the dialogs take it. */
+const orgToday = () => todayIn('UTC')
 
 const DEPARTMENTS: Department[] = [
   { id: 'd1', name: 'Customs', head_person_id: 'p-head' },
@@ -220,12 +224,16 @@ function Harness({ open }: { open: Opener }) {
   )
 }
 
-async function renderDialogs(open: Opener, o: { level?: Level; me?: Partial<Me> } = {}) {
+async function renderDialogs(open: Opener, o: { level?: Level; me?: Partial<Me>; timeZone?: string } = {}) {
   const session = makeSession({
     level: o.level ?? '2',
     me: { id: 'p-omar', role_id: 'r-clerk', ...o.me },
     session: { departments: DEPARTMENTS, roles: ROLES, optionLists: LISTS },
   })
+  if (o.timeZone) {
+    session.organisation = { ...session.organisation, time_zone: o.timeZone }
+    session.format = { ...session.format, timeZone: o.timeZone }
+  }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -286,7 +294,7 @@ test('complete requires on-behalf reason for admin acting on behalf', async () =
   expect(api.posts[0].body).toEqual({
     lock_version: 3,
     values: {},
-    done_on: todayIso(),
+    done_on: orgToday(),
     on_behalf_reason: 'Owner is travelling',
   })
 })
@@ -360,26 +368,26 @@ test('date completed cannot be in the future', async () => {
   // Document fields wait for Plan 2b.
   expect(within(dialog).queryByLabelText(/Scan/)).not.toBeInTheDocument()
   const date = within(dialog).getByLabelText(/Date completed/)
-  expect(date).toHaveValue(todayIso())
-  expect(date).toHaveAttribute('max', todayIso())
+  expect(date).toHaveValue(orgToday())
+  expect(date).toHaveAttribute('max', orgToday())
   expect(within(dialog).getByText('More than a day back is flagged as backdated.')).toBeInTheDocument()
 
   await userEvent.type(within(dialog).getByLabelText(/Permit number/), 'P-1')
   await userEvent.clear(date)
-  await userEvent.type(date, addDays(todayIso(), 1))
+  await userEvent.type(date, addDays(orgToday(), 1))
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   expect((await within(dialog).findAllByText('Choose today or an earlier date.')).length).toBeGreaterThan(0)
   expect(api.posts).toHaveLength(0)
 
   await userEvent.clear(date)
-  await userEvent.type(date, addDays(todayIso(), -2))
+  await userEvent.type(date, addDays(orgToday(), -2))
   await userEvent.type(within(dialog).getByLabelText(/Notes/), 'Filed late')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   await waitFor(() => expect(api.posts).toHaveLength(1))
   expect(api.posts[0].body).toEqual({
     lock_version: 3,
     values: { permit: 'P-1' },
-    done_on: addDays(todayIso(), -2),
+    done_on: addDays(orgToday(), -2),
     note: 'Filed late',
   })
 })
@@ -469,8 +477,8 @@ test('waiting requires party and date', async () => {
   await renderDialogs((d) => d.openWaiting(target(item), { waiting: true }))
   const dialog = await findDialog('Waiting on an external party')
   const date = within(dialog).getByLabelText(/When do you expect it/)
-  expect(date).toHaveValue(addDays(todayIso(), 3))
-  expect(date).toHaveAttribute('min', todayIso())
+  expect(date).toHaveValue(addDays(orgToday(), 3))
+  expect(date).toHaveAttribute('min', orgToday())
 
   await userEvent.clear(date)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Mark as waiting' }))
@@ -479,12 +487,12 @@ test('waiting requires party and date', async () => {
   expect(api.posts).toHaveLength(0)
 
   await userEvent.selectOptions(within(dialog).getByLabelText(/Who are you waiting on/), 'Supplier')
-  await userEvent.type(date, addDays(todayIso(), 5))
+  await userEvent.type(date, addDays(orgToday(), 5))
   await userEvent.click(within(dialog).getByRole('button', { name: 'Mark as waiting' }))
   await waitFor(() => expect(api.posts).toHaveLength(1))
   expect(api.posts[0]).toEqual({
     path: '/steps/i2/waiting',
-    body: { waiting: true, party_value_id: 'v-supplier', expected_on: addDays(todayIso(), 5) },
+    body: { waiting: true, party_value_id: 'v-supplier', expected_on: addDays(orgToday(), 5) },
   })
   expect(await screen.findByRole('status')).toHaveTextContent('Clear customs is waiting on Supplier. Escalation is paused for this step.')
 })
@@ -693,4 +701,37 @@ test('completion fields have the item form limits: text length and 0 or more', a
   expect(within(dialog).getAllByText('Keep this to 80 characters or fewer.').length).toBeGreaterThan(0)
   expect(within(dialog).getAllByText('Keep this to 2000 characters or fewer.').length).toBeGreaterThan(0)
   expect(api.posts).toHaveLength(0)
+})
+
+describe('dialogs take today from the organisation time zone', () => {
+  // 11:00 UTC: already the next day at UTC+14, still today in every zone up to UTC+12.
+  const NOW = new Date('2026-12-19T11:00:00Z')
+  const ZONE = 'Pacific/Kiritimati'
+  const ORG_TODAY = '2026-12-20'
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'hrtime'] })
+    jest.setSystemTime(NOW)
+  })
+  afterEach(() => jest.useRealTimers())
+
+  test('complete defaults the date completed to the organisation today', async () => {
+    const item = makeItem()
+    serve(item)
+    await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }), { timeZone: ZONE })
+    const dialog = await findDialog('Complete step')
+    const date = await within(dialog).findByLabelText(/Date completed/)
+    expect(date).toHaveValue(ORG_TODAY)
+    expect(date).toHaveAttribute('max', ORG_TODAY)
+  })
+
+  test('waiting takes the expected date from the organisation today', async () => {
+    const item = makeItem()
+    serve(item)
+    await renderDialogs((d) => d.openWaiting(target(item), { waiting: true }), { timeZone: ZONE })
+    const dialog = await findDialog('Waiting on an external party')
+    const date = within(dialog).getByLabelText(/When do you expect it/)
+    expect(date).toHaveValue(addDays(ORG_TODAY, 3))
+    expect(date).toHaveAttribute('min', ORG_TODAY)
+  })
 })
