@@ -5,6 +5,7 @@
  * Each screen area keeps its copy in its own `en/<area>.ts` file; add the file
  * to `mergeCatalogues(...)` below. Duplicate keys are an error.
  */
+import audit from './en/audit'
 import common from './en/common'
 import forms from './en/forms'
 import insights from './en/insights'
@@ -12,7 +13,9 @@ import item from './en/item'
 import items from './en/items'
 import itemForm from './en/item-form'
 import metrics from './en/metrics'
+import profile from './en/profile'
 import signIn from './en/sign-in'
+import staff from './en/staff'
 import steps from './en/steps'
 import shell from './en/shell'
 import ui from './en/ui'
@@ -32,7 +35,7 @@ export function mergeCatalogues(...parts: Catalogue[]): Catalogue {
   return out
 }
 
-const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights, metrics, work, items, item, steps, itemForm)
+const catalogue: Catalogue = mergeCatalogues(common, signIn, shell, ui, forms, insights, metrics, work, items, item, steps, itemForm, profile, audit, staff)
 
 const plurals = new Intl.PluralRules('en')
 

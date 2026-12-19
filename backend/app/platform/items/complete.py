@@ -26,7 +26,7 @@ from app.platform.calendar import calendar_for, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.platform.fields.validate import validate_values
 from app.platform.items.create import AREA, open_ready_steps
-from app.platform.items.models import Item, StepInstance
+from app.platform.items.models import BACKDATED_FIELD, Item, StepInstance
 from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
@@ -219,6 +219,8 @@ def complete_step(
     changes = [(labels[k], None, v) for k, v in cleaned.items()]
     if delay_reason is not None:
         changes.append(("Delay reason", None, delay_reason))
+    if done_on < today:
+        changes.append((BACKDATED_FIELD, None, done_on))
     entry_reason = reason
     if note is not None:
         if reason is not None:

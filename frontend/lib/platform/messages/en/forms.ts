@@ -13,6 +13,7 @@ const forms = {
   'forms.error.dateMin': 'Choose {date} or a later date.',
   'forms.error.dateMax': 'Choose {date} or an earlier date.',
   'forms.error.maxLength': 'Keep this to {n} characters or fewer.',
+  'forms.error.colour': 'Enter a colour as # and six letters or digits, for example #0066FF.',
 
   // Layout
   'forms.part': '{title}, part {n}',
@@ -23,6 +24,7 @@ const forms = {
   'forms.select.placeholder': 'Choose one',
   'forms.yes': 'Yes',
   'forms.no': 'No',
+  'forms.colour.hex': '{label} as a hex code',
 
   // Stepper, tabs and review
   'forms.steps.label': 'Steps',

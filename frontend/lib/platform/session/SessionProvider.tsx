@@ -12,7 +12,8 @@
  *    run before `configureAuth`.
  * 3. Outside the sign-in pages, the signed-in data loads with TanStack Query and
  *    `useSession()` becomes available to the children.
- * 4. The brand colours go on `<html>` as CSS variables.
+ * 4. The brand colours go on `<html>` as CSS variables, and the signed-in
+ *    person's theme as the `dark` class.
  */
 import { useQuery } from '@tanstack/react-query'
 import { usePathname } from 'next/navigation'
@@ -37,6 +38,7 @@ import { orgFormat } from '../format'
 import { parseHost, platformDomain } from '../host'
 import { t } from '../messages'
 import { isLevel } from '../permissions'
+import { isTheme, setPageTheme } from '../theme'
 import { PlatformContext, SessionContext, type PlatformValue, type PublicOrgState, type Session } from './context'
 
 export const WORKSPACE_KEY_PREFIX = 'platform.workspace.'
@@ -154,6 +156,12 @@ export function SessionProvider({ host, children }: { host?: string; children: R
   useEffect(() => {
     if (brandHex && sidebar) applyPalette(brandPalette(brandHex, sidebar))
   }, [brandHex, sidebar])
+
+  // The person's theme (Profile changes it straight away as well).
+  const theme = meQ.data?.preferences?.theme
+  useEffect(() => {
+    if (isTheme(theme)) setPageTheme(theme)
+  }, [theme])
 
   // Workspace and branch choices, kept in localStorage.
   const subdomain = hostKind?.kind === 'organisation' ? hostKind.subdomain : null

@@ -38,6 +38,9 @@ SENT_BACK_ACTION = "Sent back"
 SENT_BACK_FIELD = "Sent back to"
 # Audit action for a change to an item's own values (PUT /items/{id}).
 ITEM_UPDATED_ACTION = "Updated"
+# A completion dated before the day it was recorded (backdated) carries this change row
+# in its "Step completed" audit entry; the audit trail reads it as the Backdated flag.
+BACKDATED_FIELD = "Backdated to"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

@@ -1,5 +1,6 @@
 'use client'
 
+import { Check } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/platform/messages'
@@ -50,7 +51,8 @@ export function FieldInput({ field, id, value, error, today, onChange, onBlur, c
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const labelId = `${id}-label`
-  const describedBy = [field.hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  const hint = typeof field.hint === 'function' ? field.hint(value) : field.hint
+  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
   const common = {
     'aria-describedby': describedBy,
     'aria-invalid': error ? true : undefined,
@@ -181,6 +183,59 @@ export function FieldInput({ field, id, value, error, today, onChange, onBlur, c
       )
       break
     }
+    case 'colour': {
+      // The swatches pick a colour; the hex field (which carries the id, so the
+      // label and error focus land on it) takes any other.
+      const current = value.trim().toUpperCase()
+      label = null
+      control = (
+        <fieldset aria-describedby={describedBy}>
+          <legend id={labelId} className={labelClass}>
+            {field.label}
+            <LabelSuffix field={field} />
+          </legend>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {(field.options ?? []).map((o) => {
+              const chosen = current === o.value.toUpperCase()
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  aria-label={o.label}
+                  title={o.label}
+                  aria-pressed={chosen}
+                  onClick={() => onChange(o.value)}
+                  style={{ backgroundColor: o.value }}
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full border-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,#0066FF)] focus-visible:ring-offset-2',
+                    chosen ? 'border-slate-900 ring-2 ring-slate-900 ring-offset-2' : 'border-white',
+                  )}
+                >
+                  {chosen ? <Check aria-hidden="true" className="h-4 w-4 text-white drop-shadow" /> : null}
+                </button>
+              )
+            })}
+            <label htmlFor={id} className="sr-only">
+              {t('forms.colour.hex', { label: field.label })}
+            </label>
+            <input
+              id={id}
+              name={field.name}
+              type="text"
+              value={value}
+              maxLength={7}
+              spellCheck={false}
+              placeholder={field.placeholder}
+              autoComplete={autoComplete}
+              className={cn(controlClass(error), 'w-32 font-mono')}
+              onChange={(e) => onChange(e.target.value)}
+              {...common}
+            />
+          </div>
+        </fieldset>
+      )
+      break
+    }
     case 'readonly':
       label = (
         <p id={labelId} className={labelClass}>
@@ -213,9 +268,9 @@ export function FieldInput({ field, id, value, error, today, onChange, onBlur, c
     <div className={cn('min-w-0 space-y-1', className)}>
       {label}
       {control}
-      {field.hint ? (
+      {hint ? (
         <p id={hintId} className="text-sm text-slate-600">
-          {field.hint}
+          {hint}
         </p>
       ) : null}
       {error ? (

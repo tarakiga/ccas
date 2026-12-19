@@ -127,3 +127,37 @@ describe('validateValues', () => {
     expect(validateValues(fields, { a: '', b: 'x', c: 'ok' }, TODAY)).toEqual({ a: 'Enter the a.', b: 'Enter a number.' })
   })
 })
+
+describe('colour fields, rules and fields shown on a condition', () => {
+  it('takes a hex colour only', () => {
+    const f = field({ type: 'colour', label: 'Brand colour', required: true })
+    expect(validateField(f, '#0f766E', TODAY)).toBeNull()
+    expect(validateField(f, '', TODAY)).toBe('Enter the brand colour.')
+    for (const bad of ['0F766E', '#0F766', '#0F766EE', '#GGGGGG']) {
+      expect(validateField(f, bad, TODAY)).toBe('Enter a colour as # and six letters or digits, for example #0066FF.')
+    }
+  })
+
+  it('applies rules in order after the built-in checks', () => {
+    const f = field({
+      type: 'text',
+      maxLength: 5,
+      rules: [
+        { test: /^[a-z]*$/, message: 'Lowercase only.' },
+        { test: (v) => v.length >= 3, message: 'Three or more.' },
+      ],
+    })
+    expect(validateField(f, 'abc', TODAY)).toBeNull()
+    expect(validateField(f, 'Ab', TODAY)).toBe('Lowercase only.')
+    expect(validateField(f, 'ab', TODAY)).toBe('Three or more.')
+    expect(validateField(f, 'abcdef', TODAY)).toBe('Keep this to 5 characters or fewer.')
+    // Optional and blank: no rule applies.
+    expect(validateField(f, '', TODAY)).toBeNull()
+  })
+
+  it('skips a hidden field', () => {
+    const other = field({ type: 'text', name: 'other', label: 'Other zone', required: true, showWhen: { field: 'zone', value: 'other' } })
+    expect(validateValues([other], { zone: 'Asia/Muscat', other: '' }, TODAY)).toEqual({})
+    expect(validateValues([other], { zone: 'other', other: '' }, TODAY)).toEqual({ other: 'Enter the other zone.' })
+  })
+})

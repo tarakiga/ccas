@@ -337,3 +337,62 @@ describe('FormDialog dismissal', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   })
 })
+
+const ZONE: SectionSpec[] = [
+  {
+    id: 'zone',
+    title: 'Zone',
+    fields: [
+      {
+        name: 'zone',
+        label: 'Time zone',
+        type: 'select',
+        required: true,
+        options: [
+          { value: 'utc', label: 'UTC' },
+          { value: 'other', label: 'Other' },
+        ],
+      },
+      { name: 'other', label: 'Other zone', type: 'text', required: true, showWhen: { field: 'zone', value: 'other' } },
+      {
+        name: 'colour',
+        label: 'Colour',
+        type: 'colour',
+        required: true,
+        options: [{ value: '#0F766E', label: 'Teal' }],
+        hint: (v) => `Now ${v}`,
+      },
+    ],
+  },
+]
+
+test('page presentation puts the form on the page with the title as heading', () => {
+  renderForm({ sections: SHORT, presentation: 'page' })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: 'New shipment' })).toBeInTheDocument()
+  expect(screen.getByLabelText(/^Name/)).toBeInTheDocument()
+})
+
+test('a field shown on a condition is checked only while shown; colour swatches fill the hex field', async () => {
+  const user = userEvent.setup()
+  const onSubmit = jest.fn().mockResolvedValue(undefined)
+  renderForm({ sections: ZONE, onSubmit, initial: { colour: '#0066FF' } })
+  expect(screen.queryByLabelText(/^Other zone/)).not.toBeInTheDocument()
+  expect(screen.getByText('Now #0066FF')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Teal' }))
+  expect(screen.getByRole('button', { name: 'Teal' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByLabelText('Colour as a hex code')).toHaveValue('#0F766E')
+  expect(screen.getByText('Now #0F766E')).toBeInTheDocument()
+
+  await user.selectOptions(screen.getByLabelText(/^Time zone/), 'other')
+  await user.click(screen.getByRole('button', { name: 'Create shipment' }))
+  expect(await screen.findByText('Enter the other zone.', { selector: 'p[id$="-error"]' })).toBeInTheDocument()
+  expect(onSubmit).not.toHaveBeenCalled()
+
+  // Hiding the field takes its error away and lets the form save.
+  await user.selectOptions(screen.getByLabelText(/^Time zone/), 'utc')
+  expect(screen.queryByText('Enter the other zone.', { selector: 'p[id$="-error"]' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Create shipment' }))
+  expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ zone: 'utc', colour: '#0F766E' }))
+})

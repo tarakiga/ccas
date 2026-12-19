@@ -60,6 +60,18 @@ export function formatDate(value: string | Date, f: OrgFormat): string {
   return formatWithPattern(day, f.dateFormat)
 }
 
+/** The 24-hour time of a timestamp in the organisation's time zone. Throws a RangeError for an invalid time. */
+export function formatTime(value: string | Date, f: OrgFormat): string {
+  const instant = typeof value === 'string' ? new Date(value) : value
+  if (Number.isNaN(instant.getTime())) throw new RangeError('Invalid time value')
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: f.timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(instant)
+}
+
 const SEPARATORS: Record<OrgFormat['numberFormat'], { group: string; decimal: string }> = {
   '1,234.50': { group: ',', decimal: '.' },
   '1.234,50': { group: '.', decimal: ',' },

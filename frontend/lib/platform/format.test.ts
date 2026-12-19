@@ -1,4 +1,4 @@
-import { dayWord, formatDate, formatMoney, formatNumber, orgFormat, type OrgFormat } from './format'
+import { dayWord, formatDate, formatMoney, formatNumber, formatTime, orgFormat, type OrgFormat } from './format'
 import type { Organisation, Workspace } from './api/types'
 
 const base: OrgFormat = {
@@ -89,4 +89,11 @@ test('orgFormat defaults', () => {
     currency: null,
     currencyDecimals: 2,
   })
+})
+
+test('formatTime shows the 24-hour time in the organisation time zone', () => {
+  const f = orgFormat({ ...org({}), time_zone: 'Asia/Muscat' })
+  expect(formatTime('2026-12-18T09:05:00Z', f)).toBe('13:05')
+  expect(formatTime('2026-12-18T21:30:00Z', { ...f, timeZone: 'UTC' })).toBe('21:30')
+  expect(() => formatTime('not a time', f)).toThrow(RangeError)
 })

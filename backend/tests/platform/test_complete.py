@@ -7,9 +7,10 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.platform.api.schemas import AuditEntryOut
 from app.platform.audit.models import AuditEntry
 from app.platform.errors import Conflict, Forbidden, ValidationFailed
-from app.platform.items.complete import complete_step
+from app.platform.items.complete import BACKDATED_FIELD, complete_step
 from app.platform.items.create import create_item
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Department, Person
@@ -221,6 +222,19 @@ def test_backdated_completion_is_flagged(db, item, operator):
 def test_done_on_today_is_not_backdated(db, item, operator):
     _complete(db, operator, _inst(db, item, "first"), done_on=TODAY)
     assert _inst(db, item, "first").backdated is False
+    [entry] = _audit(db, item, "Step completed")
+    assert all(c["field"] != BACKDATED_FIELD for c in entry.changes)
+    assert AuditEntryOut.model_validate(entry).backdated is False
+
+
+def test_backdated_completion_is_flagged_in_the_audit_trail(db, item, operator):
+    _opened_monday(db, _inst(db, item, "first"))
+    _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
+    [entry] = _audit(db, item, "Step completed")
+    assert {"field": BACKDATED_FIELD, "before": None, "after": "2027-01-04"} in entry.changes
+    out = AuditEntryOut.model_validate(entry)
+    assert out.backdated is True
+    assert out.model_dump()["backdated"] is True
 
 
 def test_future_completion_date_is_refused(db, item, operator):

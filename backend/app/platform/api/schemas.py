@@ -4,7 +4,9 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.platform.items.models import BACKDATED_FIELD
 
 
 class _Out(BaseModel):
@@ -740,6 +742,12 @@ class AuditEntryOut(_Out):
     changes: list[dict]
     reason: str | None
     workspace_id: uuid.UUID | None
+
+    @computed_field
+    @property
+    def backdated(self) -> bool:
+        """A completion entered with a date before the day it was recorded."""
+        return any(isinstance(c, dict) and c.get("field") == BACKDATED_FIELD for c in self.changes)
 
 
 class AuditPage(BaseModel):

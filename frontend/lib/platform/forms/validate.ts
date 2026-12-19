@@ -9,10 +9,13 @@
  */
 import { z } from 'zod'
 import { t } from '../messages'
-import { NO, YES, type FieldSpec, type FormErrors } from './types'
+import { isFieldShown, NO, YES, type FieldSpec, type FormErrors } from './types'
 
 /** A plain decimal, as Python's Decimal reads it (no exponent, no thousands separators). */
 const DECIMAL = /^[-+]?(\d+\.?\d*|\.\d+)$/
+
+/** A colour as the API stores it: `#` and six hex digits. */
+export const HEX_COLOUR = /^#[0-9A-Fa-f]{6}$/
 
 /** Today's date in the browser's time zone as `YYYY-MM-DD`. */
 export function todayIso(now: Date = new Date()): string {
@@ -109,15 +112,26 @@ function valueSchema(f: FieldSpec, today: string): z.ZodType {
       const allowed = optionValues(f)
       return text.refine((v) => allowed.includes(v), { error: missing })
     }
+    case 'colour':
+      return text.regex(HEX_COLOUR, { error: t('forms.error.colour') })
     case 'email': {
       const email = z.email({
         error: (issue) => (issue.input === undefined ? missing : t('forms.error.email')),
       })
-      return f.maxLength ? email.check(tooLong(f.maxLength)) : email
+      return withRules(f.maxLength ? email.check(tooLong(f.maxLength)) : email, f)
     }
     default:
-      return f.maxLength ? text.check(tooLong(f.maxLength)) : text
+      return withRules(f.maxLength ? text.check(tooLong(f.maxLength)) : text, f)
   }
+}
+
+/** The field's own rules, after the built-in checks; the first one that fails gives the message. */
+function withRules(schema: z.ZodType<string>, f: FieldSpec): z.ZodType<string> {
+  let out = schema
+  for (const { test, message } of f.rules ?? []) {
+    out = out.refine((v) => (typeof test === 'function' ? test(v) : test.test(v)), { error: message })
+  }
+  return out
 }
 
 /** The zod schema for one field: blank is missing, and missing is an error only when the field is required. */
@@ -134,10 +148,11 @@ export function validateField(f: FieldSpec, value: unknown, today: string): stri
   return result.error.issues[0]?.message ?? missingMessage(f)
 }
 
-/** One message per field that fails. */
+/** One message per field that fails. Fields hidden by `showWhen` are not checked. */
 export function validateValues(fields: FieldSpec[], values: Record<string, unknown>, today: string): FormErrors {
   const errors: FormErrors = {}
   for (const f of fields) {
+    if (!isFieldShown(f, values)) continue
     const message = validateField(f, values[f.name], today)
     if (message) errors[f.name] = message
   }

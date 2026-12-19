@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/platform/api/client'
 import { t } from '@/lib/platform/messages'
 import { isFullWidth, planLayout } from '@/lib/platform/forms/plan'
-import { NO, YES, type FieldSpec, type FormErrors, type FormValues, type SectionSpec } from '@/lib/platform/forms/types'
+import { isFieldShown, NO, YES, type FieldSpec, type FormErrors, type FormValues, type SectionSpec } from '@/lib/platform/forms/types'
 import { todayIso, validateField, validateValues } from '@/lib/platform/forms/validate'
 import { Dialog } from '../ui/Dialog'
 import { ErrorSummary, type SummaryItem } from './ErrorSummary'
@@ -35,6 +35,12 @@ export interface FormDialogProps {
   today?: string
   /** The height the form body may take before it changes layout. */
   available?: number
+  /**
+   * `dialog` (the default) opens the form in a modal. `page` puts the same form
+   * on the page in a card, with the title as the page's heading; for forms that
+   * have a route of their own.
+   */
+  presentation?: 'dialog' | 'page'
 }
 
 function toText(value: unknown): string {
@@ -89,6 +95,7 @@ export function FormDialog({
   onClose,
   today: todayProp,
   available = 600,
+  presentation = 'dialog',
 }: FormDialogProps) {
   const formId = `form-${useId().replace(/:/g, '')}`
   const today = todayProp ?? todayIso()
@@ -129,6 +136,7 @@ export function FormDialog({
   const focusCount = useRef(0)
 
   const fieldId = (name: string) => `${formId}-${name}`
+  const shown = (f: FieldSpec) => isFieldShown(f, values)
   const dirty = Object.keys(values).some((name) => values[name] !== start[name])
   const canDismiss = !dirty && !submitting
 
@@ -186,6 +194,13 @@ export function FormDialog({
 
   function onFieldChange(name: string, value: string) {
     setValues((prev) => ({ ...prev, [name]: value }))
+    // A field this one hides takes its error (and any refused value) with it.
+    for (const f of fields) {
+      if (f.showWhen?.field === name && f.showWhen.value !== value) {
+        serverErrors.current.delete(f.name)
+        setFieldError(f.name, null)
+      }
+    }
     if (!touched.current.has(name) && !errors[name]) return
     const pending = timers.current.get(name)
     if (pending) clearTimeout(pending)
@@ -210,7 +225,7 @@ export function FormDialog({
 
   /** The first field in form order that has an error. */
   function firstError(errs: FormErrors): string | undefined {
-    return fields.find((f) => errs[f.name])?.name
+    return fields.find((f) => shown(f) && errs[f.name])?.name
   }
 
   function goToError(errs: FormErrors) {
@@ -271,7 +286,8 @@ export function FormDialog({
         const matched: FormErrors = {}
         const unmatched: SummaryItem[] = []
         for (const [key, message] of Object.entries(e.fieldErrors)) {
-          if (byName.has(key) && byName.get(key)?.type !== 'readonly') {
+          const target = byName.get(key)
+          if (target && target.type !== 'readonly' && shown(target)) {
             matched[key] = message
             serverErrors.current.set(key, values[key] ?? '')
           } else unmatched.push({ key, message })
@@ -302,13 +318,13 @@ export function FormDialog({
   const summaryItems: SummaryItem[] = summaryShown
     ? [
         ...fields
-          .filter((f) => errors[f.name])
+          .filter((f) => shown(f) && errors[f.name])
           .map((f) => ({ key: f.name, message: errors[f.name], targetId: fieldId(f.name) })),
         ...others,
       ]
     : []
 
-  const stepNeedsAttention = (i: number) => i < steps.length && steps[i].fields.some((f) => errors[f.name])
+  const stepNeedsAttention = (i: number) => i < steps.length && steps[i].fields.some((f) => shown(f) && errors[f.name])
   const hasRequired = fields.some((f) => f.required && f.type !== 'readonly')
   const onReview = hasReview && stepIndex === steps.length
   const isFinal = !isWizard || stepIndex === lastIndex
@@ -318,7 +334,7 @@ export function FormDialog({
   function renderFields(section: SectionSpec) {
     return (
       <div className={cn('grid grid-cols-1 gap-x-4 gap-y-3', columns === 2 && 'sm:grid-cols-2')}>
-        {section.fields.map((f) => (
+        {section.fields.filter(shown).map((f) => (
           <FieldInput
             key={f.name}
             field={f}
@@ -423,7 +439,7 @@ export function FormDialog({
               </Button>
             </div>
             <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-              {section.fields.map((f) => (
+              {section.fields.filter(shown).map((f) => (
                 <div key={f.name} className="contents">
                   <dt className="text-slate-600">{f.label}</dt>
                   <dd className="break-words text-slate-900">{displayValue(f, values[f.name] ?? '')}</dd>
@@ -556,6 +572,34 @@ export function FormDialog({
     </div>
   )
 
+  const form = (
+    <form id={formId} noValidate onSubmit={onFormSubmit}>
+      <ErrorSummary
+        ref={summaryRef}
+        items={summaryItems}
+        failure={summaryShown ? failure : null}
+        onSelect={(name) => goToError({ [name]: errors[name] })}
+      />
+      {intro ? <div className="mb-4 space-y-3">{intro}</div> : null}
+      {body}
+    </form>
+  )
+
+  if (presentation === 'page') {
+    return (
+      <section aria-labelledby={`${formId}-title`} className="rounded-xl border border-slate-200 bg-white text-slate-900">
+        <div className="border-b border-slate-200 px-6 py-4">
+          <h1 id={`${formId}-title`} className="break-words text-2xl font-semibold">
+            {title}
+          </h1>
+          {subtitle ? <p className="mt-1 break-words text-sm text-slate-600">{subtitle}</p> : null}
+        </div>
+        <div className="px-6 py-4">{form}</div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-6 py-3">{footer}</div>
+      </section>
+    )
+  }
+
   return (
     <Dialog
       open
@@ -567,16 +611,7 @@ export function FormDialog({
       dismissOnBackdrop={canDismiss}
       dismissOnEscape={canDismiss}
     >
-      <form id={formId} noValidate onSubmit={onFormSubmit}>
-        <ErrorSummary
-          ref={summaryRef}
-          items={summaryItems}
-          failure={summaryShown ? failure : null}
-          onSelect={(name) => goToError({ [name]: errors[name] })}
-        />
-        {intro ? <div className="mb-4 space-y-3">{intro}</div> : null}
-        {body}
-      </form>
+      {form}
     </Dialog>
   )
 }
