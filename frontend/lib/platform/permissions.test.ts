@@ -10,7 +10,8 @@ function allowed(action: Parameters<typeof can>[1]): Level[] {
 test.each([
   ['createItem', ['2', '3', 'admin']],
   ['editItem', ['2', '3', 'admin']],
-  ['acknowledge', ['2', '3', 'admin']],
+  // Every recipient may mark their own alerts read (the API allows it); auditors get none.
+  ['acknowledge', ['1', '2', '3', 'admin']],
   ['remind', ['2', '3', 'admin']],
   ['admin', ['admin']],
   ['audit', ['admin', 'auditor']],

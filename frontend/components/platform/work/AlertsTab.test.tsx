@@ -116,9 +116,19 @@ it('level filter counts', async () => {
   expect(screen.queryByText('SHP-a4')).not.toBeInTheDocument()
 })
 
-it('level 1 sees no acknowledge or mark all read', async () => {
-  serve([alert('a1', 2)])
+it('level 1 acknowledges their own alerts', async () => {
+  serve([alert('a1', 2), alert('a2', 3)])
   renderAlerts('1')
+  const first = (await screen.findByText('SHP-a1')).closest('tr') as HTMLElement
+  expect(screen.getByRole('button', { name: 'Mark all read' })).toBeEnabled()
+  await userEvent.click(within(first).getByRole('button', { name: /Acknowledge/ }))
+  expect(acks()).toEqual(['/alerts/a1/acknowledge'])
+  await waitFor(() => expect(within(first).getByText('You acknowledged')).toBeInTheDocument())
+})
+
+it('an auditor sees no acknowledge or mark all read', async () => {
+  serve([alert('a1', 2)])
+  renderAlerts('auditor')
   await screen.findByText('SHP-a1')
   expect(screen.queryByRole('button', { name: /Acknowledge/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument()

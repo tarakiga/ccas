@@ -4,8 +4,8 @@
  * are shown in place.
  *
  * Level 1 (ruling R7): completes, or skips an optional step, as the current
- * owner or a holder of the step's role at the item's branch. Nothing else
- * changes data: the API refuses level 1 on key
+ * owner or a holder of the step's role at the item's branch, and acknowledges
+ * their own alerts. Nothing else changes data: the API refuses level 1 on key
  * date, reassign, reopen, send back and waiting (`require("2")` in
  * `backend/app/platform/api/items.py`), and on creating and editing items.
  */
@@ -24,7 +24,8 @@ export type Action = 'createItem' | 'editItem' | 'acknowledge' | 'remind' | 'adm
 const ALLOWED: Record<Action, readonly Level[]> = {
   createItem: ['2', '3', 'admin'],
   editItem: ['2', '3', 'admin'],
-  acknowledge: ['2', '3', 'admin'],
+  // Every recipient marks their own alerts read (`api/alerts.py`); an auditor receives none.
+  acknowledge: ['1', '2', '3', 'admin'],
   remind: ['2', '3', 'admin'],
   admin: ['admin'],
   audit: ['admin', 'auditor'],
