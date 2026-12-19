@@ -66,14 +66,15 @@ const FORMULA_START = /^[=+\-@\t\r]/
 
 /**
  * One CSV cell. Text (labels and organisation-configured names) is neutralised
- * against formula injection with a leading single quote, then quoted when it
- * holds a quote, comma or line break. Numbers take a separate path and are
+ * against formula injection with a leading single quote, then
+ * always quoted (internal quotes doubled). Numbers take a separate path and are
  * written as plain numbers, so a negative number stays a number.
  */
 export function csvCell(value: string | number): string {
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
   const safe = FORMULA_START.test(value) ? `'${value}` : value
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+  // Always quoted: a spreadsheet that splits on ';' or tab cannot start a new cell inside it.
+  return `"${safe.replace(/"/g, '""')}"`
 }
 
 /** The visible summary as CSV text: one measure per line. */
@@ -129,8 +130,12 @@ export function Reports() {
   const branches = workspaceBranches(session.branches, workspace)
   const data = metrics.data
 
+  // While a new period or branch loads, `data` still holds the previous numbers:
+  // exporting them under the new period's labels would mislabel the file.
+  const canExport = Boolean(data) && !metrics.isPlaceholderData
+
   const exportCsv = () => {
-    if (!data) return
+    if (!data || !canExport) return
     const ok = download(t('reports.csv.filename', { from: range.from, to: range.to }), summaryCsv(data, session, period, range))
     setExported(ok)
   }
@@ -199,7 +204,7 @@ export function Reports() {
             <button
               type="button"
               onClick={exportCsv}
-              disabled={!data}
+              disabled={!canExport}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,#0066FF)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Download aria-hidden="true" className="h-4 w-4" />

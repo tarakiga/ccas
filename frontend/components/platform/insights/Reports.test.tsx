@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 jest.mock('@auth0/auth0-spa-js', () => ({ Auth0Client: jest.fn() }))
@@ -72,22 +73,48 @@ it('csv holds the visible summary with the cost when one is set', () => {
     { from: '2026-11-20', to: '2026-12-19' },
   )
   const lines = csv.trim().split('\r\n')
-  expect(lines[0]).toBe('Measure,Value')
-  expect(lines).toContain('Period,Last 30 days')
-  expect(lines).toContain('From,2026-11-20')
-  expect(lines).toContain('Branch,All branches')
-  expect(lines).toContain('Average cycle time,12.1 days')
-  expect(lines).toContain('Estimated cost of delay,"1,500.00"')
+  expect(lines[0]).toBe('"Measure","Value"')
+  expect(lines).toContain('"Period","Last 30 days"')
+  expect(lines).toContain('"From","2026-11-20"')
+  expect(lines).toContain('"Branch","All branches"')
+  expect(lines).toContain('"Average cycle time","12.1 days"')
+  expect(lines).toContain('"Estimated cost of delay","1,500.00"')
+})
+
+it('export waits while a new period loads, so old numbers never get new labels', async () => {
+  // The first period answers; the next one stays pending.
+  apiFetch.mockResolvedValueOnce(makeMetrics()).mockImplementation(() => new Promise(() => undefined))
+  const createObjectURL = jest.fn(() => 'blob:x')
+  Object.assign(URL, { createObjectURL, revokeObjectURL: jest.fn() })
+  renderPage()
+  const button = await screen.findByRole('button', { name: 'Export as CSV' })
+  await screen.findByLabelText('Period summary')
+  expect(button).toBeEnabled()
+
+  const user = userEvent.setup()
+  await user.selectOptions(screen.getByLabelText('Period'), 'thisYear')
+  // The old period's numbers stay on screen, but cannot be exported under the new period.
+  expect(screen.getByLabelText('Period summary')).toBeInTheDocument()
+  expect(button).toBeDisabled()
+  await user.click(button)
+  expect(createObjectURL).not.toHaveBeenCalled()
 })
 
 describe('csvCell', () => {
   it('neutralises text that would run as a formula', () => {
-    expect(csvCell('=SUM(A1)')).toBe("'=SUM(A1)")
-    expect(csvCell('@cmd')).toBe("'@cmd")
-    expect(csvCell('+1')).toBe("'+1")
-    expect(csvCell('-2+3')).toBe("'-2+3")
-    expect(csvCell('\tTab')).toBe("'\tTab")
+    expect(csvCell('=SUM(A1)')).toBe(`"'=SUM(A1)"`)
+    expect(csvCell('@cmd')).toBe(`"'@cmd"`)
+    expect(csvCell('+1')).toBe(`"'+1"`)
+    expect(csvCell('-2+3')).toBe(`"'-2+3"`)
+    expect(csvCell('\tTab')).toBe(`"'\tTab"`)
     expect(csvCell('\rReturn')).toBe(`"'\rReturn"`)
+  })
+
+  it('quotes every text cell, so a ; or tab split cannot start a formula cell', () => {
+    expect(csvCell('North;=1+1')).toBe('"North;=1+1"')
+    expect(csvCell('North\t=1+1')).toBe('"North\t=1+1"')
+    expect(csvCell('Completed')).toBe('"Completed"')
+    expect(csvCell(12)).toBe('12')
   })
 
   it('still quotes commas and quotes, after neutralising', () => {
@@ -95,8 +122,8 @@ describe('csvCell', () => {
     expect(csvCell('=A1,B1')).toBe(`"'=A1,B1"`)
   })
 
-  it('leaves plain labels and numbers alone', () => {
-    expect(csvCell('Average cycle time')).toBe('Average cycle time')
+  it('changes nothing in a plain label but the quotes, and leaves numbers bare', () => {
+    expect(csvCell('Average cycle time')).toBe('"Average cycle time"')
     expect(csvCell(-4)).toBe('-4')
     expect(csvCell(6)).toBe('6')
   })
@@ -109,7 +136,7 @@ describe('csvCell', () => {
       },
     })
     const lines = summaryCsv(makeMetrics(), session, 'last7Days', { from: '2026-12-13', to: '2026-12-19' }).split('\r\n')
-    expect(lines).toContain(`Branch,"'=HYPERLINK(""x"")"`)
-    expect(lines).toContain('Late days,6')
+    expect(lines).toContain(`"Branch","'=HYPERLINK(""x"")"`)
+    expect(lines).toContain('"Late days",6')
   })
 })
