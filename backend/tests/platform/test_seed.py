@@ -78,6 +78,13 @@ def test_seed_builds_the_described_organisation(owner_engine, subdomain):
                 select(func.count()).select_from(Person).where(Person.role_id == role.id)
             ) >= 1
         assert all(p.email.endswith("@example.test") for p in s.scalars(select(Person)))
+        # The starter template stops at level 2, so the demo adds a level 1 role, one person
+        # per branch, holding no step's role.
+        level_one = s.scalars(select(Person).join(Role, Role.id == Person.role_id)
+                              .where(Role.level == "1")).all()
+        assert sorted(p.branch_id for p in level_one) == sorted(b.id for b in branches)
+        assert {s.get(Role, p.role_id).name for p in level_one} == {seed_module.LEVEL_ONE_ROLE}
+        assert all(p.status == "active" for p in level_one)
 
 
 def test_seed_refuses_an_existing_subdomain_and_reset_replaces_it(owner_engine, subdomain):

@@ -20,9 +20,11 @@ ADMIN = require("admin")
 # --- organisation settings --------------------------------------------------------------------
 
 
+# Everyone in the organisation reads its settings (the web app's session needs its time zone,
+# working week and formats); only an administrator changes them.
 @router.get("/organisation", response_model=sc.OrganisationOut, tags=["platform: organisation"])
 def get_organisation(
-    person: Person = Depends(ADMIN), s: Session = Depends(tenant_session)
+    person: Person = Depends(current_person), s: Session = Depends(tenant_session)
 ):
     return tenancy.current_organisation(s)
 
@@ -203,7 +205,9 @@ def add_option_value(
     list_id: uuid.UUID, body: sc.OptionValueIn, person: Person = Depends(ADMIN),
     s: Session = Depends(tenant_session),
 ):
-    return service.add_option_value(s, list_id, actor=actor_for(person), label=body.label)
+    return service.add_option_value(
+        s, list_id, actor=actor_for(person), label=body.label, colour=body.colour
+    )
 
 
 @router.put("/option-values/{value_id}", response_model=sc.OptionValueOut,
@@ -212,8 +216,10 @@ def update_option_value(
     value_id: uuid.UUID, body: sc.OptionValueUpdate, person: Person = Depends(ADMIN),
     s: Session = Depends(tenant_session),
 ):
+    colour = body.colour if "colour" in body.model_fields_set else service.KEEP
     return service.update_option_value(
-        s, value_id, actor=actor_for(person), label=body.label, position=body.position
+        s, value_id, actor=actor_for(person), label=body.label, position=body.position,
+        colour=colour,
     )
 
 

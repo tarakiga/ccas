@@ -388,6 +388,16 @@ def test_admin_creates_branches_everyone_reads_them(client, seed):
                 json={"name": "South", "kind": "office"}).status_code == 403
 
 
+def test_everyone_reads_the_organisation_only_an_admin_changes_it(client, seed):
+    org = seed(workspace=False)
+    clerk = token_for(client, org.clerk)
+    r = call(client, "GET", "/organisation", sub=org.sub, token=clerk)
+    assert r.status_code == 200, r.text
+    assert r.json()["subdomain"] == org.sub
+    assert call(client, "PUT", "/organisation", sub=org.sub, token=clerk,
+                json={"tagline": "Changed"}).status_code == 403
+
+
 def test_organisation_from_host():
     from app.platform.auth.identity import organisation_from_host
 

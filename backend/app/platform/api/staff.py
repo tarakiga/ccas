@@ -20,6 +20,7 @@ from app.platform.api.routing import platform_api_router
 from app.platform.auth.identity import (
     is_staff_host,
     owner_sessions,
+    request_host,
     request_session,
     token_claims,
     verified_email,
@@ -45,7 +46,7 @@ router = platform_api_router(prefix="/staff", tags=["platform: staff"])
 def staff_host(request: Request) -> None:
     from app.config import settings
 
-    if not is_staff_host(request.headers.get("host", ""), settings.PLATFORM_DOMAIN):
+    if not is_staff_host(request_host(request), settings.PLATFORM_DOMAIN):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
 

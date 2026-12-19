@@ -80,10 +80,13 @@ def test_workspace_copies_steps_and_fields(db, org, branch):
 
 def test_second_workspace_reuses_existing_departments(db, org, branch):
     _create(db, branch, "First")
+    lists = db.scalar(select(func.count()).select_from(OptionList))
     _create(db, branch, "Second")
     assert db.scalar(select(func.count()).select_from(Department)) == 2
     assert db.scalar(select(func.count()).select_from(Role)) == 4
-    assert db.scalar(select(func.count()).select_from(OptionList)) == 1
+    # Priorities plus the six keyed system lists, made once.
+    assert lists == 7
+    assert db.scalar(select(func.count()).select_from(OptionList)) == 7
 
 
 def test_role_used_by_step_cannot_be_removed(db, org, branch):

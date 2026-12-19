@@ -7,9 +7,10 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.platform.api.schemas import AuditEntryOut
 from app.platform.audit.models import AuditEntry
 from app.platform.errors import Conflict, Forbidden, ValidationFailed
-from app.platform.items.complete import complete_step
+from app.platform.items.complete import BACKDATED_FIELD, complete_step
 from app.platform.items.create import create_item
 from app.platform.items.models import Item, StepInstance
 from app.platform.org.models import Department, Person
@@ -147,8 +148,15 @@ def test_alternate_role_holder_and_department_head_may_complete(db, org, branch,
     _complete(db, supervisor, _inst(db, item, "first"))
     assert _inst(db, item, "first").completed_by == supervisor.id
 
-    head = make_person(db, org, "Clerk", "Hana", branch=branch)
+    # The head rule applies from level 2 (ruling R7): a level 1 head is refused.
     dept = db.get(Department, db.get(Step, _inst(db, item, "extra").step_id).department_id)
+    clerk = make_person(db, org, "Clerk", "Cleo", branch=branch)
+    dept.head_person_id = clerk.id
+    db.flush()
+    with pytest.raises(Forbidden):
+        _complete(db, clerk, _inst(db, item, "extra"), values={})
+
+    head = make_person(db, org, "Supervisor", "Hana", branch=branch)
     dept.head_person_id = head.id
     db.flush()
     _complete(db, head, _inst(db, item, "extra"), values={})
@@ -221,6 +229,19 @@ def test_backdated_completion_is_flagged(db, item, operator):
 def test_done_on_today_is_not_backdated(db, item, operator):
     _complete(db, operator, _inst(db, item, "first"), done_on=TODAY)
     assert _inst(db, item, "first").backdated is False
+    [entry] = _audit(db, item, "Step completed")
+    assert all(c["field"] != BACKDATED_FIELD for c in entry.changes)
+    assert AuditEntryOut.model_validate(entry).backdated is False
+
+
+def test_backdated_completion_is_flagged_in_the_audit_trail(db, item, operator):
+    _opened_monday(db, _inst(db, item, "first"))
+    _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
+    [entry] = _audit(db, item, "Step completed")
+    assert {"field": BACKDATED_FIELD, "before": None, "after": "2027-01-04"} in entry.changes
+    out = AuditEntryOut.model_validate(entry)
+    assert out.backdated is True
+    assert out.model_dump()["backdated"] is True
 
 
 def test_future_completion_date_is_refused(db, item, operator):
@@ -394,3 +415,11 @@ def test_completion_date_before_the_step_opened_is_refused(db, item, operator):
         _complete(db, operator, _inst(db, item, "first"), done_on=date(2027, 1, 4))
     assert "done_on" in exc.value.errors
     _complete(db, operator, _inst(db, item, "first"), done_on=TODAY)
+
+
+def test_completion_fields_have_the_item_form_limits(db, item, operator):
+    with pytest.raises(ValidationFailed) as exc:
+        _complete(db, operator, _inst(db, item, "first"), values={"note": "x" * 81, "count": -1})
+    assert exc.value.errors == {
+        "note": "Keep this to 80 characters or fewer", "count": "Enter 0 or more",
+    }

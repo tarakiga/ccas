@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.platform.org.models import COLOUR_PATTERN, OPTION_LIST_KEYS
+
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -25,9 +27,26 @@ class DeptDef(_Model):
     roles: list[RoleDef] = Field(default_factory=list)
 
 
+OptionListKey = Literal[OPTION_LIST_KEYS]
+
+
+class OptionValueDef(_Model):
+    label: str
+    colour: str | None = Field(default=None, pattern=COLOUR_PATTERN)
+
+
 class OptionListDef(_Model):
     name: str
-    values: list[str] = Field(default_factory=list)
+    key: OptionListKey | None = None
+    # A value is a plain label or {label, colour}.
+    values: list[OptionValueDef] = Field(default_factory=list)
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _labels_to_values(cls, v):
+        if isinstance(v, list):
+            return [{"label": x} if isinstance(x, str) else x for x in v]
+        return v
 
 
 class FieldDef(_Model):

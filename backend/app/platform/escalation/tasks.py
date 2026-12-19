@@ -15,7 +15,7 @@ from app.celery_app import celery_app
 from app.platform.db import owner_session_factory, runtime_session_factory
 from app.platform.escalation.digest import compose_digest, digest_for
 from app.platform.escalation.evaluate import Message, run_escalation
-from app.platform.escalation.notify import EmailNotifier, Notifier
+from app.platform.escalation.notify import EmailNotifier, Notifier, deliver
 from app.platform.org.models import Person
 from app.platform.tenancy.models import Organisation
 from app.platform.tenancy.rls import set_tenant
@@ -26,10 +26,10 @@ DIGEST_HOUR = 7
 
 
 def _safe_send(notifier: Notifier, person: Person, subject: str, body: str) -> bool:
-    """Send one message; a failure is logged and does not stop the others."""
+    """Send one message (unless the person turned email off); a failure is logged and
+    does not stop the others. True when the message was sent."""
     try:
-        notifier.send(person, subject, body)
-        return True
+        return deliver(notifier, person, subject, body)
     except Exception:
         logger.exception("could not send a message to person %s", person.id)
         return False

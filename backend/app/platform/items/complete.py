@@ -4,10 +4,12 @@ Who may complete:
 - the instance's current owner;
 - an active person holding the step's owner or alternate role whose branch is
   the item's branch or all branches;
-- the head of the step's department;
+- the head of the step's department, from level 2 (ruling R7: level 1
+  completes only as owner or role holder);
 - a person at level ``admin`` who is none of those, only with a non-empty
   ``on_behalf_reason`` (stored on the instance and in the audit entry).
-Anyone else, and any deactivated person, is refused.
+Anyone else, and any deactivated person, is refused. Level 1 completes as of
+today only: any other ``done_on`` is refused (403).
 
 The status change is one conditional UPDATE guarded by ``lock_version`` and
 ``status = 'open'``; zero rows means someone else got there first
@@ -26,8 +28,8 @@ from app.platform.calendar import calendar_for, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.platform.fields.validate import validate_values
 from app.platform.items.create import AREA, open_ready_steps
-from app.platform.items.models import Item, StepInstance
-from app.platform.org.models import Department, Person, Role
+from app.platform.items.models import BACKDATED_FIELD, Item, StepInstance
+from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
 
@@ -81,12 +83,13 @@ def _on_behalf_reason(
     """None when ``actor`` may complete in their own right, else the checked reason."""
     if actor.status != "active":
         raise Forbidden("deactivated people cannot complete steps")
-    if inst.owner_person_id == actor.id:
+    if inst.owner_person_id == actor.id or holds_step_role(actor, step, item):
         return None
-    if holds_step_role(actor, step, item) or is_department_head(s, actor, step):
+    level = _level_of(s, actor)
+    # Ruling R7: level 1 completes only as owner or role holder, never as head.
+    if level != "1" and is_department_head(s, actor, step):
         return None
-    role = s.get(Role, actor.role_id)
-    if role is None or role.level != "admin":
+    if level != "admin":
         raise Forbidden("you cannot complete this step")
     if reason is None or not reason.strip():
         raise ValidationFailed(
@@ -95,6 +98,33 @@ def _on_behalf_reason(
     if len(reason.strip()) > MAX_REASON:
         raise ValidationFailed({"on_behalf_reason": f"Keep the reason under {MAX_REASON} characters"})
     return reason.strip()
+
+
+def _level_of(s: Session, person: Person) -> str | None:
+    role = s.get(Role, person.role_id)
+    return role.level if role is not None else None
+
+
+def _delay_reason_label(s: Session, value_id) -> str | None:
+    """The label of an active value of the ``delay_reason`` list, else a 422."""
+    if value_id is None:
+        return None
+    message = {"delay_reason_value_id": "Choose a reason from the list."}
+    try:
+        value = s.get(OptionValue, uuid.UUID(str(value_id)))
+    except ValueError:
+        raise ValidationFailed(message) from None
+    option_list = s.get(OptionList, value.list_id) if value is not None else None
+    if option_list is None or option_list.key != "delay_reason" or value.archived_at is not None:
+        raise ValidationFailed(message)
+    return value.label
+
+
+def _note(note: str | None) -> str | None:
+    text = (note or "").strip()
+    if len(text) > MAX_REASON:
+        raise ValidationFailed({"note": f"Keep the note under {MAX_REASON} characters"})
+    return text or None
 
 
 def complete_step(
@@ -107,9 +137,16 @@ def complete_step(
     done_on: date | None = None,
     on_behalf_reason: str | None = None,
     skip: bool = False,
+    delay_reason_value_id: uuid.UUID | None = None,
+    note: str | None = None,
     now: datetime | None = None,
 ) -> list[StepInstance]:
     """Complete (or, for an optional step, skip) one open step instance.
+
+    A delay reason (a value of the ``delay_reason`` list) and a note are only
+    recorded in the audit entry: the reason as a change row, the note as the
+    entry's reason. With both a note and an on-behalf reason, the on-behalf
+    reason becomes a change row instead.
 
     Returns the step instances newly opened as a result.
     """
@@ -136,10 +173,15 @@ def complete_step(
 
     if skip and not step.optional:
         raise ValidationFailed({"skip": "This step is required and cannot be skipped"})
+    delay_reason = _delay_reason_label(s, delay_reason_value_id)
+    note = _note(note)
 
     cal = calendar_for(s, item.organisation_id)
     today = local_date(cal, now)
     done_on = done_on or today
+    if done_on != today and _level_of(s, actor) == "1":
+        # Ruling R7: level 1 completes as of today, never backdated.
+        raise Forbidden("your role cannot set the completion date")
     if done_on > today:
         raise ValidationFailed({"done_on": "The completion date cannot be in the future"})
     if inst.opened_at is not None and done_on < local_date(cal, inst.opened_at):
@@ -185,12 +227,21 @@ def complete_step(
     workspace = s.get(Workspace, item.workspace_id)
     audit_actor = Actor(person_id=actor.id, label=actor.full_name)
     labels = {f.key: f.label for f in fields}
+    changes = [(labels[k], None, v) for k, v in cleaned.items()]
+    if delay_reason is not None:
+        changes.append(("Delay reason", None, delay_reason))
+    if done_on < today:
+        changes.append((BACKDATED_FIELD, None, done_on))
+    entry_reason = reason
+    if note is not None:
+        if reason is not None:
+            changes.append(("On behalf reason", None, reason))
+        entry_reason = note
     record(
         s, actor=audit_actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
         entity_label=f"{item.reference}: {step.name}",
         action="Step skipped" if skip else "Step completed",
-        changes=[(labels[k], None, v) for k, v in cleaned.items()],
-        reason=reason, workspace_id=workspace.id,
+        changes=changes, reason=entry_reason, workspace_id=workspace.id,
     )
 
     was_open = item.status == "open"

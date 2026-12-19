@@ -31,6 +31,16 @@ OWNER_SOURCES = (
 # Statuses that count as work currently sitting with the owner.
 ACTIVE_STEP_STATUSES = ("open", "waiting_external")
 FINISHED_STEP_STATUSES = ("done", "skipped")
+# Audit actions that put a finished step back to work; the read models show the
+# reopened step as rework.
+STEP_REOPENED_ACTION = "Step reopened"
+SENT_BACK_ACTION = "Sent back"
+SENT_BACK_FIELD = "Sent back to"
+# Audit action for a change to an item's own values (PUT /items/{id}).
+ITEM_UPDATED_ACTION = "Updated"
+# A completion dated before the day it was recorded (backdated) carries this change row
+# in its "Step completed" audit entry; the audit trail reads it as the Backdated flag.
+BACKDATED_FIELD = "Backdated to"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -113,6 +123,11 @@ class StepInstance(TenantMixin, PlatformBase):
     # Local date the step started waiting on an external party; the target moves
     # forward by the days spent waiting when it resumes.
     waiting_since: Mapped[date | None] = mapped_column(Date)
+    # Who the step is waiting on (a value of the ``waiting_on`` list) and when it is expected.
+    waiting_party_value_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("option_value.id")
+    )
+    waiting_expected_on: Mapped[date | None] = mapped_column(Date)
     lock_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

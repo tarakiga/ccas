@@ -56,6 +56,10 @@ BRANCHES = (
     ("Mall showroom", "showroom"),
 )
 
+# The starter template has no level 1 role, so the demo adds one to its first department. A
+# person at level 1 who holds no step's role sees the limited, complete-your-own-steps view.
+LEVEL_ONE_ROLE = "Requests assistant"
+
 NAMES = (
     "Avery Quinn", "Blake Reyes", "Casey Lane", "Dana Brooks", "Emery Hale", "Finley Ross",
     "Gray Morgan", "Harper Vale", "Indigo Frost", "Jules Marlow", "Kendall Pike", "Logan Reed",
@@ -135,27 +139,39 @@ def _complete_next(s: Session, item: Item, *, now: datetime) -> None:
                   values={}, now=now)
 
 
+def _level_one_role(s: Session, template) -> Role:
+    """The demo's level 1 role, in the template's first department (see LEVEL_ONE_ROLE)."""
+    dept = s.scalar(select(Department).where(Department.name == template.departments[0].name))
+    return org_service.create_role(s, actor=ACTOR, department_id=dept.id, name=LEVEL_ONE_ROLE,
+                                   level="1")
+
+
 def _people(s: Session, template, branches) -> dict[str, Person]:
-    """One person for every role of the template: per branch for levels 1 and 2, one for all
-    branches above. Returns the people by role name (the first of them), for department heads."""
+    """One person for every role of the template and for the demo's level 1 role: per branch
+    for levels 1 and 2, one for all branches above. Returns the people by role name (the first
+    of them), for department heads."""
     names = iter(NAMES)
     first_by_role: dict[str, Person] = {}
-    for dept_def in template.departments:
-        for role_def in dept_def.roles:
-            role = s.scalar(select(Role).where(Role.name == role_def.name))
-            scope = branches if role_def.level in ("1", "2") else [None]
-            for branch in scope:
-                name = next(names)
-                person = people_service.invite_person(
-                    s, actor=ACTOR, email=f"{name.lower().replace(' ', '.')}@example.test",
-                    full_name=name, role_id=role.id, branch_id=branch.id if branch else None,
-                )
-                # First sign-in is what activates an invited person; the demo skips the login.
-                people_service.person_for_sign_in(
-                    s, auth0_sub=f"auth0|demo-{uuid.uuid4().hex[:12]}", email=person.email,
-                    email_verified=True,
-                )
-                first_by_role.setdefault(role_def.name, person)
+    roles = [
+        (s.scalar(select(Role).where(Role.name == role_def.name)), role_def.level)
+        for dept_def in template.departments for role_def in dept_def.roles
+    ]
+    if not any(level == "1" for _, level in roles):
+        roles.append((_level_one_role(s, template), "1"))
+    for role, level in roles:
+        scope = branches if level in ("1", "2") else [None]
+        for branch in scope:
+            name = next(names)
+            person = people_service.invite_person(
+                s, actor=ACTOR, email=f"{name.lower().replace(' ', '.')}@example.test",
+                full_name=name, role_id=role.id, branch_id=branch.id if branch else None,
+            )
+            # First sign-in is what activates an invited person; the demo skips the login.
+            people_service.person_for_sign_in(
+                s, auth0_sub=f"auth0|demo-{uuid.uuid4().hex[:12]}", email=person.email,
+                email_verified=True,
+            )
+            first_by_role.setdefault(role.name, person)
     return first_by_role
 
 

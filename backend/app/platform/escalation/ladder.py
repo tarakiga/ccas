@@ -23,6 +23,8 @@ class Ladder:
     head_after_days: int = 2
     head_after_percent: int = 50
     management_after_days: int = 5
+    # Days a step may wait on an external party before it counts as overdue again.
+    waiting_cap_days: int = 5
 
 
 _KEYS = {f.name for f in fields(Ladder)}

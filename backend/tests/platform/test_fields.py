@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.platform.errors import ValidationFailed
-from app.platform.fields.validate import validate_values
+from app.platform.fields.validate import LONG_TEXT_MAX, TEXT_MAX, validate_values
 from app.platform.org import service as org_service
 from app.platform.org.models import OptionValue
 from app.platform.workflow.models import FieldDefinition
@@ -96,3 +96,52 @@ def test_person_number_date_document_and_lines(db, org, fields):
         "lines": [{"product_id": "p1", "quantity": 0, "unit_price": "-1"}],
     })
     assert set(errors) == {"who", "count", "on", "lines"}
+
+
+# --- limits: text length and 0 or more (the item form's rules) --------------------------------
+
+
+def test_text_and_long_text_have_a_maximum_length(db, org):
+    f = [_field("short", "text"), _field("long", "long_text")]
+    ok = {"short": "x" * TEXT_MAX, "long": "y" * LONG_TEXT_MAX}
+    assert validate_values(db, f, ok, on_create=True) == ok
+    errors = _errors(db, f, {"short": "x" * (TEXT_MAX + 1), "long": "y" * (LONG_TEXT_MAX + 1)})
+    assert errors == {
+        "short": f"Keep this to {TEXT_MAX} characters or fewer",
+        "long": f"Keep this to {LONG_TEXT_MAX} characters or fewer",
+    }
+
+
+def test_number_and_money_must_be_0_or_more(db, org):
+    f = [_field("count", "number"), _field("amount", "money")]
+    assert validate_values(db, f, {"count": "0", "amount": 0}, on_create=True) == {
+        "count": "0", "amount": "0.000",
+    }
+    errors = _errors(db, f, {"count": "-1", "amount": "-0.5"})
+    assert errors == {"count": "Enter 0 or more", "amount": "Enter 0 or more"}
+
+
+def test_unchanged_stored_values_are_kept_without_checks(db, fields):
+    """With ``stored``, a value equal to its stored one is kept as stored: an
+    out-of-limit text or an archived option no longer blocks editing another field."""
+    priority = next(f for f in fields if f.key == "priority")
+    value = db.scalars(
+        select(OptionValue).where(OptionValue.list_id == priority.option_list_id)
+    ).first()
+    stored = {"summary": "x" * (TEXT_MAX + 5), "needed_by": "2027-02-01",
+              "priority": str(value.id)}
+    org_service.archive_option_value(db, value.id, actor=ACTOR)
+    cleaned = validate_values(db, fields, {**stored, "needed_by": "2027-03-01"},
+                              on_create=False, stored=stored)
+    assert cleaned == {**stored, "needed_by": "2027-03-01"}
+    # A changed value is checked as usual.
+    errors = _errors_stored(db, fields, {**stored, "summary": "y" * (TEXT_MAX + 1)}, stored)
+    assert errors == {"summary": f"Keep this to {TEXT_MAX} characters or fewer"}
+    # The required check still runs on the merged values.
+    assert set(_errors_stored(db, fields, {**stored, "summary": " "}, stored)) == {"summary"}
+
+
+def _errors_stored(db, fields, values, stored):
+    with pytest.raises(ValidationFailed) as exc:
+        validate_values(db, fields, values, on_create=False, stored=stored)
+    return exc.value.errors

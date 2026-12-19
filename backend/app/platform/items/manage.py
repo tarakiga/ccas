@@ -5,10 +5,13 @@ party, and changing an item's key date. All of these lock the item row first
 (like completion does) and bump ``lock_version`` on every step instance they
 change, so a stale screen cannot overwrite them.
 
-Who may: the head of the step's department or a person at level ``admin``;
-the current owner may also mark a step as waiting. Changing a key date is for
-an admin or the head of a department that has a step in the item's workflow.
-Cancelling an item is for an admin only.
+Who may: every action here needs level 2 and above (checked by the API, so a
+level 1 department head or owner is refused). Within that, the head of the
+step's department or a person at level ``admin``; the current owner may also
+mark a step as waiting. Changing a key date is for an admin or the head of a
+department that has a step in the item's workflow. Editing an item's own
+values is for level 2 and above (checked by the API). Cancelling an item is
+for an admin only.
 
 Only an open item can be changed; a step of a done item may still be reopened
 (which reopens the item), but nothing happens to a cancelled item any more.
@@ -23,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.platform.audit.service import Actor, record
 from app.platform.calendar import add_days, calendar_for, days_between, local_date
 from app.platform.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.platform.fields.validate import validate_values
 from app.platform.items.complete import (
     MAX_REASON,
     can_own_step,
@@ -30,11 +34,20 @@ from app.platform.items.complete import (
     owner_source_for,
 )
 from app.platform.items.create import AREA
-from app.platform.items.models import ACTIVE_STEP_STATUSES, FINISHED_STEP_STATUSES, Item, StepInstance
+from app.platform.items.models import (
+    ACTIVE_STEP_STATUSES,
+    FINISHED_STEP_STATUSES,
+    ITEM_UPDATED_ACTION,
+    SENT_BACK_ACTION,
+    SENT_BACK_FIELD,
+    STEP_REOPENED_ACTION,
+    Item,
+    StepInstance,
+)
 from app.platform.items.owners import resolve_owner
 from app.platform.escalation.ladder import ladder_for, level_now
 from app.platform.items.targets import target_for
-from app.platform.org.models import Department, Person, Role
+from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.models import Organisation
 from app.platform.workflow.models import FieldDefinition, Step
 from app.platform.workspaces.models import Workspace
@@ -115,6 +128,11 @@ def _reason(reason: str | None, *, required: bool = True) -> str | None:
     if len(text) > MAX_REASON:
         raise ValidationFailed({"reason": f"Keep the reason under {MAX_REASON} characters"})
     return text
+
+
+def check_reason(reason: str | None) -> str:
+    """A required reason, trimmed, else a 422 on ``reason`` (blank, or too long)."""
+    return _reason(reason)
 
 
 def _name(s: Session, person_id: uuid.UUID | None) -> str | None:
@@ -208,7 +226,7 @@ def _reopen(
     inst.on_behalf_reason = None
     inst.opened_at = now
     inst.escalation_level = 0
-    inst.waiting_since = None
+    _clear_waiting(inst)
     inst.lock_version += 1
     if step.automatic:
         inst.owner_person_id, inst.owner_source, inst.target_date = None, "automatic", None
@@ -240,7 +258,7 @@ def _make_pending(inst: StepInstance) -> None:
     inst.target_date = None
     inst.opened_at = None
     inst.escalation_level = 0
-    inst.waiting_since = None
+    _clear_waiting(inst)
     inst.lock_version += 1
 
 
@@ -287,7 +305,7 @@ def reopen_step(
         today=_today(s, ctx.item, now), now=now,
     )
     changes = [("Status", before, "open")]
-    ctx.record("Step reopened", changes=changes, reason=reason)
+    ctx.record(STEP_REOPENED_ACTION, changes=changes, reason=reason)
     if item_reopened:
         record(
             s, actor=ctx.audit_actor, area=AREA, entity=ctx.workspace.item_one,
@@ -333,11 +351,46 @@ def send_back(
     if inst.status != "pending":
         _make_pending(inst)
         s.flush()
-    ctx.record("Sent back", changes=[("Sent back to", None, target_step.name)], reason=reason)
+    ctx.record(
+        SENT_BACK_ACTION, changes=[(SENT_BACK_FIELD, None, target_step.name)], reason=reason
+    )
     return target
 
 
 # --- waiting on an external party -------------------------------------------------------------
+
+
+def _clear_waiting(inst: StepInstance) -> None:
+    inst.waiting_since = None
+    inst.waiting_party_value_id = None
+    inst.waiting_expected_on = None
+
+
+def _option_value_in(
+    s: Session, value_id, list_key: str, field: str, message: str
+) -> OptionValue:
+    """An active value of the organisation's list with ``list_key``, else a 422 on ``field``."""
+    value = s.get(OptionValue, _as_uuid(value_id, field))
+    option_list = s.get(OptionList, value.list_id) if value is not None else None
+    if option_list is None or option_list.key != list_key or value.archived_at is not None:
+        raise ValidationFailed({field: message})
+    return value
+
+
+def option_label(s: Session, value_id: uuid.UUID | None) -> str | None:
+    value = s.get(OptionValue, value_id) if value_id else None
+    return value.label if value else None
+
+
+def option_labels(s: Session, value_ids) -> dict[uuid.UUID, str]:
+    """``option_label`` for many values in one query (for lists)."""
+    ids = {v for v in value_ids if v is not None}
+    if not ids:
+        return {}
+    rows = s.execute(
+        select(OptionValue.id, OptionValue.label).where(OptionValue.id.in_(ids))
+    ).all()
+    return dict(rows)
 
 
 def set_waiting(
@@ -347,27 +400,50 @@ def set_waiting(
     instance_id: uuid.UUID,
     waiting: bool,
     note: str | None,
+    party_value_id: uuid.UUID | None = None,
+    expected_on: date | None = None,
     now: datetime | None = None,
 ) -> StepInstance:
     """Waiting pauses the clock: on resuming, the target moves forward by the days
-    spent waiting (counted in the workspace's mode) and the level is re-evaluated."""
+    spent waiting (counted in the workspace's mode) and the level is re-evaluated.
+
+    Starting to wait needs who the step waits on (a value of the ``waiting_on``
+    list) and when it is expected (today or later, in the organisation's time
+    zone). Resuming clears both."""
     now = now or datetime.now(timezone.utc)
     ctx = _Ctx(s, actor_person, instance_id)
     inst = ctx.inst
     if inst.owner_person_id != ctx.actor.id:
         _require_manager(s, ctx)
     note = _reason(note, required=False)
+    cal = calendar_for(s, ctx.item.organisation_id)
+    today = local_date(cal, now)
+    party = None
+    if waiting:
+        errors = {}
+        if party_value_id is None:
+            errors["party_value_id"] = "Choose who you are waiting on."
+        if expected_on is None:
+            errors["expected_on"] = "Choose a date for when you expect it."
+        elif expected_on < today:
+            errors["expected_on"] = "Choose today or a later date."
+        if errors:
+            raise ValidationFailed(errors)
+        party = _option_value_in(
+            s, party_value_id, "waiting_on", "party_value_id", "Choose who you are waiting on."
+        )
     expected, new = ("open", "waiting_external") if waiting else ("waiting_external", "open")
     if inst.status != expected:
         raise Conflict(
             "this step is not in progress" if waiting else "this step is not waiting"
         )
-    cal = calendar_for(s, ctx.item.organisation_id)
-    today = local_date(cal, now)
     changes: list[tuple] = [("Status", expected, new)]
     inst.status = new
     if waiting:
         inst.waiting_since = today
+        inst.waiting_party_value_id = party.id
+        inst.waiting_expected_on = expected_on
+        changes += [("Waiting on", None, party.label), ("Expected on", None, expected_on)]
     else:
         before = inst.target_date
         mode = ctx.workspace.on_time.get("mode", "working")
@@ -377,7 +453,11 @@ def set_waiting(
         )
         if before is not None and spent:
             inst.target_date = add_days(cal, before, spent, mode)
-        inst.waiting_since = None
+        changes += [
+            ("Waiting on", option_label(s, inst.waiting_party_value_id), None),
+            ("Expected on", inst.waiting_expected_on, None),
+        ]
+        _clear_waiting(inst)
         # Outside the tick a level may only go down; the tick raises it and alerts.
         inst.escalation_level = min(inst.escalation_level, _level(
             s, ctx.item, ctx.workspace, ctx.step, inst.target_date, today
@@ -476,6 +556,59 @@ def change_key_date(
         entity=workspace.item_one, entity_id=item.id, entity_label=item.reference,
         action="Key date changed",
         changes=[(key_field.label, before, new_date)], reason=reason,
+        workspace_id=workspace.id,
+    )
+    return item
+
+
+# --- editing an item's values -----------------------------------------------------------------
+
+NOT_OPEN = "This item is no longer open."
+
+
+def edit_item(s: Session, *, actor: Actor, item_id: uuid.UUID, values: dict) -> Item:
+    """Change the item's own values (the caller checks the level).
+
+    Only item fields other than the key date are editable: step fields, the key
+    date (see ``change_key_date``) and the branch are reported as unknown fields
+    by the validator. Keys left out keep their value; an empty value clears an
+    optional field. One ``Updated`` entry lists the changed fields; nothing
+    changed writes nothing.
+    """
+    item = _fresh(s, Item, item_id, lock=True)
+    if item is None:
+        raise NotFound("item not found")
+    if item.status != "open":
+        raise Conflict(NOT_OPEN)
+    editable = [
+        f for f in s.scalars(
+            select(FieldDefinition)
+            .where(FieldDefinition.version_id == item.version_id,
+                   FieldDefinition.step_id.is_(None))
+            .order_by(FieldDefinition.position)
+        )
+        if not f.key_date
+    ]
+    keys = {f.key for f in editable}
+    current = {k: v for k, v in (item.values or {}).items() if k in keys}
+    # Unchanged values are kept as stored (see ``validate_values``), so only what the
+    # edit changes is checked and compared for the audit entry.
+    cleaned = validate_values(
+        s, editable, {**current, **values}, on_create=False, stored=current
+    )
+    changes = [
+        (f.label, current.get(f.key), cleaned.get(f.key))
+        for f in editable if current.get(f.key) != cleaned.get(f.key)
+    ]
+    if not changes:
+        return item
+    kept = {k: v for k, v in (item.values or {}).items() if k not in keys}
+    item.values = {**kept, **cleaned}
+    s.flush()
+    workspace = s.get(Workspace, item.workspace_id)
+    record(
+        s, actor=actor, area=AREA, entity=workspace.item_one, entity_id=item.id,
+        entity_label=item.reference, action=ITEM_UPDATED_ACTION, changes=changes,
         workspace_id=workspace.id,
     )
     return item

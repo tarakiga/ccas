@@ -1,4 +1,8 @@
-"""The identity provider side of creating an organisation: its own organisation and invitations.
+"""The identity provider side of creating an organisation (its own organisation and
+invitations) and of a person's password reset.
+
+The platform never handles passwords: ``send_password_reset`` asks the provider
+to email its own reset link.
 
 ``Auth0IdentityProvider`` talks to the Auth0 Management API with a
 client-credentials token. ``FakeIdentityProvider`` records the calls; tests and
@@ -36,6 +40,10 @@ class IdentityProvider(Protocol):
         """Remove the provider's organisation (undoing a create whose save failed)."""
         ...
 
+    def send_password_reset(self, email: str) -> None:
+        """Ask the provider to email its own password reset link to ``email``."""
+        ...
+
 
 class FakeIdentityProvider:
     """Records calls instead of making them. Set ``fail`` to make every call raise."""
@@ -44,6 +52,7 @@ class FakeIdentityProvider:
         self.organisations: list[dict] = []
         self.invites: list[dict] = []
         self.deleted: list[str] = []
+        self.password_resets: list[str] = []
         self.fail = False
         self.fail_invite = False
 
@@ -74,6 +83,10 @@ class FakeIdentityProvider:
         self.organisations = [o for o in self.organisations if o["id"] != provider_org_id]
         self.deleted.append(provider_org_id)
 
+    def send_password_reset(self, email: str) -> None:
+        self._check()
+        self.password_resets.append(email)
+
 
 # Our colour names -> Auth0 organisation branding colour names.
 _AUTH0_COLOURS = {"primary": "primary", "page_background": "page_background",
@@ -90,6 +103,7 @@ class Auth0IdentityProvider:
         client_id: str,
         client_secret: str,
         app_client_id: str,
+        db_connection: str = "Username-Password-Authentication",
         transport: httpx.BaseTransport | None = None,
         timeout: float = 10.0,
     ) -> None:
@@ -104,6 +118,7 @@ class Auth0IdentityProvider:
         self._client_id = client_id
         self._client_secret = client_secret
         self._app_client_id = app_client_id
+        self._db_connection = db_connection
         self._http = httpx.Client(transport=transport, timeout=timeout)
         self._token: str | None = None
         self._token_expires = 0.0
@@ -112,7 +127,8 @@ class Auth0IdentityProvider:
     # --- plumbing --------------------------------------------------------------------------
 
     def _request(
-        self, method: str, path: str, *, json: dict | None = None, auth: bool = True
+        self, method: str, path: str, *, json: dict | None = None, auth: bool = True,
+        parse: bool = True,
     ) -> dict:
         headers = {"Authorization": f"Bearer {self._access_token()}"} if auth else {}
         try:
@@ -122,7 +138,7 @@ class Auth0IdentityProvider:
             raise IdentityProviderUnavailable(f"{method} {path}: {exc}") from exc
         if response.status_code >= 400:
             raise IdentityProviderUnavailable(f"{method} {path}: HTTP {response.status_code}")
-        if not response.content:
+        if not parse or not response.content:
             return {}
         try:
             body = response.json()
@@ -178,3 +194,10 @@ class Auth0IdentityProvider:
 
     def delete_organisation(self, provider_org_id: str) -> None:
         self._request("DELETE", f"/api/v2/organizations/{quote(provider_org_id, safe='')}")
+
+    def send_password_reset(self, email: str) -> None:
+        # Authentication API: Auth0 emails its own reset link. The answer is plain text.
+        self._request("POST", "/dbconnections/change_password", auth=False, parse=False, json={
+            "client_id": self._app_client_id, "email": email,
+            "connection": self._db_connection,
+        })

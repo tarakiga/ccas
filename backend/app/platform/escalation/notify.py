@@ -3,13 +3,26 @@
 import logging
 from typing import Protocol
 
-from app.platform.org.models import Person
+from app.platform.org.models import Person, preferences_of
 
 logger = logging.getLogger(__name__)
 
 
 class Notifier(Protocol):
     def send(self, person: Person, subject: str, body: str) -> None: ...
+
+
+def wants_email(person: Person) -> bool:
+    """False when the person turned email alerts off (in-app alerts still reach them)."""
+    return bool(preferences_of(person)["email_alerts"])
+
+
+def deliver(notifier: Notifier, person: Person, subject: str, body: str) -> bool:
+    """Send through ``notifier`` unless the person does not want email; True when sent."""
+    if not wants_email(person):
+        return False
+    notifier.send(person, subject, body)
+    return True
 
 
 class FakeNotifier:

@@ -20,11 +20,14 @@ from app.platform.items.complete import can_own_step, owner_source_for
 from app.platform.items.create import AREA as ITEM_AREA
 from app.platform.items.models import ACTIVE_STEP_STATUSES, Item, StepInstance
 from app.platform.items.owners import resolve_owner
-from app.platform.org.models import Branch, Department, Person, Role
+from app.platform.org.models import THEMES, Branch, Department, Person, Role, preferences_of
 from app.platform.workflow.models import Step
 from app.platform.workspaces.models import Workspace
 
 AREA = "People"
+# Audit entity and action for a password reset the person asked for.
+PASSWORD_ENTITY = "Password"
+PASSWORD_RESET_ACTION = "Requested"
 
 
 def _fresh(s: Session, model, id_: uuid.UUID, *, lock: bool = False):
@@ -426,6 +429,58 @@ def edit_person(
             entity_label=person.full_name, action="Changed", changes=changes,
         )
     return person
+
+
+_UNSET = object()
+
+
+def set_preferences(
+    s: Session, *, actor: Actor, person: Person, theme=_UNSET, email_alerts=_UNSET
+) -> Person:
+    """Change the person's own preferences; only the given ones change."""
+    errors = {}
+    if theme is not _UNSET and theme not in THEMES:
+        errors["theme"] = "Choose light, dark or system."
+    if email_alerts is not _UNSET and not isinstance(email_alerts, bool):
+        errors["email_alerts"] = "Choose on or off."
+    if errors:
+        raise ValidationFailed(errors)
+    before = preferences_of(person)
+    after = dict(before)
+    if theme is not _UNSET:
+        after["theme"] = theme
+    if email_alerts is not _UNSET:
+        after["email_alerts"] = email_alerts
+    changes = [
+        (label, before[key], after[key])
+        for key, label in (("theme", "Theme"), ("email_alerts", "Email alerts"))
+        if before[key] != after[key]
+    ]
+    if not changes:
+        return person
+    # Only changed keys are written; keys never set keep reading as the defaults.
+    # A new dict (not an in-place change) so the JSONB column is marked dirty.
+    person.preferences = {**(person.preferences or {}), **{
+        key: after[key] for key in ("theme", "email_alerts") if before[key] != after[key]
+    }}
+    s.flush()
+    record(
+        s, actor=actor, area=AREA, entity="Person", entity_id=person.id,
+        entity_label=person.full_name, action="Preferences changed", changes=changes,
+    )
+    return person
+
+
+def request_password_reset(s: Session, *, actor: Actor, person: Person, provider) -> None:
+    """Ask the identity provider to email the person its own reset link, then audit it.
+
+    The platform never sees a password or a reset token. A provider failure raises
+    ``IdentityProviderUnavailable`` before anything is written."""
+    provider.send_password_reset(person.email)
+    record(
+        s, actor=actor, area=AREA, entity=PASSWORD_ENTITY, entity_id=person.id,
+        entity_label=person.full_name, action=PASSWORD_RESET_ACTION,
+    )
 
 
 def person_for_sign_in(

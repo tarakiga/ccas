@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
 import { Providers } from '@/lib/providers'
+import { t } from '@/lib/platform/messages'
 import './globals.css'
 
 const inter = Inter({
@@ -10,8 +11,8 @@ const inter = Inter({
 })
 
 export const metadata: Metadata = {
-  title: 'CCAS - Customs Clearance Automation System',
-  description: 'Enterprise customs clearance workflow management system',
+  title: t('app.title'),
+  description: t('app.description'),
   keywords: ['customs', 'clearance', 'automation', 'logistics', 'workflow'],
 }
 

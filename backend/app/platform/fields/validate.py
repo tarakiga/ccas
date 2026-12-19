@@ -5,6 +5,16 @@ Values are stored in JSONB, so everything is normalised to JSON-safe types:
 ``date`` as an ISO date string, ``option`` and ``person`` as id strings,
 ``lines`` as a list of ``{product_id, quantity, unit_price}`` with decimal
 strings. An empty value (None, blank string, empty list) counts as missing.
+
+Limits: ``text`` at most ``TEXT_MAX`` characters, ``long_text`` at most
+``LONG_TEXT_MAX``, ``number`` and ``money`` 0 or more. They mirror the item
+form and the complete dialog (``frontend/lib/platform/forms/limits.ts``), so the
+browser and the API refuse the same values. Values live in JSONB, so there is
+no per-field database constraint to add; the typed columns keep their own.
+
+On an edit, ``stored`` holds the values as saved: a value equal to its stored
+one is kept as stored and not checked again, so a value saved before a limit
+existed, or an option archived since, does not block editing another field.
 """
 
 import uuid
@@ -20,6 +30,8 @@ from app.platform.org.models import OptionValue, Person
 from app.platform.workflow.models import FieldDefinition
 
 MONEY_PLACES = Decimal("0.001")
+TEXT_MAX = 80
+LONG_TEXT_MAX = 2000
 
 
 class _Bad(Exception):
@@ -42,8 +54,15 @@ def _decimal(value: Any) -> Decimal:
     return d
 
 
+def _at_least_zero(d: Decimal) -> Decimal:
+    if d < 0:
+        raise _Bad("Enter 0 or more")
+    return d
+
+
 def _money(value: Any) -> str:
-    return str(_decimal(value).quantize(MONEY_PLACES, rounding=ROUND_HALF_UP))
+    d = _at_least_zero(_decimal(value))
+    return str(d.quantize(MONEY_PLACES, rounding=ROUND_HALF_UP))
 
 
 def _uuid(value: Any) -> uuid.UUID:
@@ -53,9 +72,11 @@ def _uuid(value: Any) -> uuid.UUID:
         raise _Bad("Unknown choice") from None
 
 
-def _text(value: Any) -> str:
+def _text(value: Any, limit: int | None = None) -> str:
     if not isinstance(value, str):
         raise _Bad("Must be text")
+    if limit is not None and len(value) > limit:
+        raise _Bad(f"Keep this to {limit} characters or fewer")
     return value
 
 
@@ -120,12 +141,14 @@ def _lines(value: Any) -> list[dict]:
 
 def _clean(s: Session, field: FieldDefinition, value: Any) -> Any:
     kind = field.type
-    if kind in ("text", "long_text"):
-        return _text(value)
+    if kind == "text":
+        return _text(value, TEXT_MAX)
+    if kind == "long_text":
+        return _text(value, LONG_TEXT_MAX)
     if kind == "document":
         return _text(value).strip()
     if kind == "number":
-        return str(_decimal(value))
+        return str(_at_least_zero(_decimal(value)))
     if kind == "money":
         return _money(value)
     if kind == "date":
@@ -140,14 +163,19 @@ def _clean(s: Session, field: FieldDefinition, value: Any) -> Any:
 
 
 def validate_values(
-    s: Session, fields: list[FieldDefinition], values: dict, *, on_create: bool
+    s: Session, fields: list[FieldDefinition], values: dict, *, on_create: bool,
+    stored: dict | None = None,
 ) -> dict:
     """Cleaned ``values``, or ``ValidationFailed`` with one message per field key.
 
     With ``on_create`` only fields marked ``on_create`` are accepted and checked;
     otherwise every field in ``fields`` is. Keys not matching an accepted field
     are reported as unknown. Missing optional fields are left out.
+
+    With ``stored`` (an edit), a value equal to its stored value is kept as
+    stored without cleaning or checks; the required check still runs.
     """
+    stored = stored or {}
     accepted = {f.key: f for f in fields if f.on_create or not on_create}
     errors: dict[str, str] = {}
     cleaned: dict = {}
@@ -159,6 +187,9 @@ def validate_values(
         if _is_empty(value):
             if field.required:
                 errors[key] = f"{field.label} is required"
+            continue
+        if key in stored and stored[key] == value:
+            cleaned[key] = stored[key]
             continue
         try:
             cleaned[key] = _clean(s, field, value)

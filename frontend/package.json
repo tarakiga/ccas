@@ -21,9 +21,14 @@
     "test:e2e:headed": "playwright test --headed",
     "test:all": "npm run test && npm run test:e2e",
     "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build"
+    "build-storybook": "storybook build",
+    "test:platform": "jest \"(lib|components)/platform/|app/[(]platform[)]/|scripts/\"",
+    "type-check:platform": "tsc -p tsconfig.platform.json",
+    "lint:strings": "node scripts/check-platform-strings.mjs",
+    "e2e:platform": "playwright test --config playwright.platform.config.ts"
   },
   "dependencies": {
+    "@auth0/auth0-spa-js": "^2.32.0",
     "@auth0/nextjs-auth0": "^4.11.0",
     "@tanstack/react-query": "^5.90.5",
     "@tanstack/react-table": "^8.21.3",
@@ -39,6 +44,7 @@
     "react-dom": "^18",
     "socket.io-client": "^4.8.1",
     "tailwind-merge": "^3.3.1",
+    "zod": "^4.6.7",
     "zustand": "^5.0.8"
   },
   "devDependencies": {

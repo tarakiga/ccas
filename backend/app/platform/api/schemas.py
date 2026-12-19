@@ -2,9 +2,11 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.platform.items.models import BACKDATED_FIELD
 
 
 class _Out(BaseModel):
@@ -87,6 +89,7 @@ class OptionValueOut(_Out):
     label: str
     position: int
     archived_at: datetime | None
+    colour: str | None
 
 
 class OptionListOut(_Out):
@@ -94,6 +97,7 @@ class OptionListOut(_Out):
     name: str
     system: bool
     template_code: str | None
+    key: str | None
     values: list[OptionValueOut] = []
 
 
@@ -108,11 +112,15 @@ class OptionListRename(_In):
 
 class OptionValueIn(_In):
     label: str
+    # "#RRGGBB"; checked by the service so the error carries the platform message.
+    colour: str | None = None
 
 
 class OptionValueUpdate(_In):
     label: str
     position: int
+    # Omitted keeps the current colour; null clears it.
+    colour: str | None = None
 
 
 # --- people -----------------------------------------------------------------------------------
@@ -131,9 +139,22 @@ class PersonOut(_Out):
     successor_person_id: uuid.UUID | None
 
 
+class PreferencesOut(BaseModel):
+    theme: Literal["light", "dark", "system"]
+    email_alerts: bool
+
+
 class MeOut(PersonOut):
     level: str | None
     organisation_id: uuid.UUID
+    preferences: PreferencesOut
+
+
+class PreferencesIn(_In):
+    # Omitted fields keep their value. The theme is checked by the service so the
+    # error carries the platform message.
+    theme: str | None = None
+    email_alerts: bool | None = None
 
 
 class PersonInvite(_In):
@@ -208,6 +229,21 @@ class StepOut(_Out):
     position: int
 
 
+class FieldOut(_Out):
+    id: uuid.UUID
+    key: str
+    label: str
+    type: str
+    required: bool
+    group: str
+    on_create: bool
+    option_list_id: uuid.UUID | None
+    key_date: bool
+    position: int
+    # Null for an item field; the step's id for a completion field of a step.
+    step_id: uuid.UUID | None
+
+
 class WorkflowOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -216,6 +252,7 @@ class WorkflowOut(BaseModel):
     published_at: datetime | None
     stages: list[StageOut]
     steps: list[StepOut]
+    fields: list[FieldOut]
 
 
 class StepAdd(_In):
@@ -256,6 +293,12 @@ class ItemCreate(_In):
     values: dict[str, Any] = {}
 
 
+class ItemEdit(_In):
+    """Item values to change; keys left out keep their value."""
+
+    values: dict[str, Any]
+
+
 class StepInstanceOut(BaseModel):
     instance_id: uuid.UUID
     step_id: uuid.UUID
@@ -274,6 +317,48 @@ class StepInstanceOut(BaseModel):
     values: dict
     escalation_level: int
     lock_version: int
+    waiting_party_label: str | None
+    waiting_expected_on: date | None
+    waiting_since: date | None
+    # The instance's own step (its workflow version), so the item page works out
+    # actions and groups steps even after the workflow is republished with new ids.
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    optional: bool
+    automatic: bool
+    critical: bool
+    kit: str | None
+    department_id: uuid.UUID
+    position: int
+    after_keys: list[str]
+    stage_key: str
+    stage_name: str
+    stage_position: int
+    fields: list["StepFieldOut"]
+    owner_name: str | None
+    # Working (or calendar) days past the target, by the workspace's on-time rule.
+    overdue_days: int
+    # Set while the step is in progress after being reopened or sent back to.
+    rework_by: str | None
+    rework_reason: str | None
+
+
+class StepFieldOut(BaseModel):
+    """A completion field of the instance's own step."""
+
+    key: str
+    label: str
+    type: str
+    option_list_id: uuid.UUID | None
+    position: int
+    required: bool = False
+
+
+StepInstanceOut.model_rebuild()
+
+
+# The item's status for badges, by the same rule as the list's ``due`` filter.
+DisplayStatus = Literal["open", "at_risk", "overdue", "closed"]
 
 
 class ItemOut(BaseModel):
@@ -290,6 +375,22 @@ class ItemOut(BaseModel):
     created_at: datetime
     created_by: uuid.UUID | None
     steps: list[StepInstanceOut]
+    display_status: DisplayStatus
+    # As on the list: from the worst escalation level and the most overdue open step.
+    risk: Literal["low", "medium", "high", "critical"]
+    days_late: int
+    # The on-time rule's limit on key date changes (admins may go past it); None when unlimited.
+    key_date_change_limit: int | None
+
+
+class OpenStepOut(_Out):
+    instance_id: uuid.UUID
+    step_name: str
+    department_name: str
+    owner_name: str | None
+    overdue_days: int
+    level: int
+    waiting: bool
 
 
 class ItemRowOut(_Out):
@@ -301,6 +402,11 @@ class ItemRowOut(_Out):
     worst_level: int
     key_date: date | None
     deadline: date | None
+    values: dict
+    days_late: int
+    risk: Literal["low", "medium", "high", "critical"]
+    open_steps: list[OpenStepOut]
+    display_status: DisplayStatus
 
 
 class ItemPage(BaseModel):
@@ -320,11 +426,16 @@ class CompleteIn(_In):
     values: dict[str, Any] = {}
     done_on: date | None = None
     on_behalf_reason: str | None = None
+    # A value of the ``delay_reason`` list, and a free note; both go in the audit entry.
+    delay_reason_value_id: uuid.UUID | None = None
+    note: str | None = None
 
 
 class SkipIn(_In):
     lock_version: int
     on_behalf_reason: str | None = None
+    # Why the optional step is skipped (required, checked by the route); kept in the audit entry.
+    reason: str | None = None
 
 
 class ReasonIn(_In):
@@ -344,6 +455,10 @@ class SendBackIn(_In):
 class WaitingIn(_In):
     waiting: bool
     note: str | None = None
+    # Required when ``waiting`` is true (checked by the service): a value of the
+    # ``waiting_on`` list and a date no earlier than today in the organisation's time zone.
+    party_value_id: uuid.UUID | None = None
+    expected_on: date | None = None
 
 
 class OpenedOut(BaseModel):
@@ -355,12 +470,32 @@ class OpenedOut(BaseModel):
 
 class WorkRowOut(_Out):
     instance_id: uuid.UUID
+    item_id: uuid.UUID
     item_reference: str
+    item_values: dict
+    branch_id: uuid.UUID
+    step_id: uuid.UUID
     step_name: str
+    department_id: uuid.UUID
+    department_name: str
+    owner_person_id: uuid.UUID | None
+    owner_name: str | None
+    owner_source: str
     target_date: date | None
     overdue_days: int
     level: int
     waiting: bool
+    waiting_party_label: str | None
+    waiting_expected_on: date | None
+    status: Literal["open", "waiting", "rework"]
+    # The instance's own step definition (not the published workflow's).
+    step_key: str
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    optional: bool
+    automatic: bool
+    kit: str | None
+    lock_version: int
 
 
 class DepartmentLoadOut(BaseModel):
@@ -396,6 +531,182 @@ class OnTimeOut(_Out):
     by_item: float | None
 
 
+class InsightsStatsOut(BaseModel):
+    on_time_by_step: float | None
+    on_time_by_item: float | None
+    goal_percent: int
+    avg_delay_days: float | None
+    overdue_steps: int
+    overdue_items: int
+    with_management: int
+    open_steps: int
+    open_items: int
+    due_within_2_days: int
+    waiting_external_steps: int
+    waiting_external_days: int
+
+
+class StageLoadOut(BaseModel):
+    key: str
+    name: str
+    waiting: int
+    overdue: int
+    department_names: list[str]
+
+
+class DepartmentInsightOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    open: int
+    overdue: int
+    on_time_percent: float | None
+    avg_delay_days: float | None
+
+
+class SlowStepOut(BaseModel):
+    step_id: uuid.UUID
+    key: str
+    name: str
+    critical: bool
+    department_name: str
+    role_name: str
+    target_days: int
+    avg_overrun_days: float
+    waiting: int
+    overdue: int
+
+
+class OverdueStepOut(BaseModel):
+    instance_id: uuid.UUID
+    item_id: uuid.UUID
+    item_reference: str
+    item_values: dict
+    step_name: str
+    department_id: uuid.UUID
+    department_name: str
+    owner_person_id: uuid.UUID | None
+    owner_name: str | None
+    owner_source: str
+    branch_id: uuid.UUID
+    overdue_days: int
+    level: int
+    waiting_cap_passed: bool
+
+
+class HoldUpOut(BaseModel):
+    step_name: str
+    department_name: str
+    count: int
+
+
+class BranchInsightOut(BaseModel):
+    branch_id: uuid.UUID
+    open_items: int
+    overdue_steps: int
+    on_time_percent: float | None
+    avg_delay_days: float | None
+    biggest_hold_up: HoldUpOut | None
+
+
+class InsightsOut(_Out):
+    stats: InsightsStatsOut
+    stages: list[StageLoadOut]
+    departments: list[DepartmentInsightOut]
+    slowest_steps: list[SlowStepOut]
+    overdue: list[OverdueStepOut]
+    branches: list[BranchInsightOut]
+
+
+class MetricsOnTimeOut(BaseModel):
+    by_step: float | None
+    by_item: float | None
+    steps_on_time: int
+    steps_measured: int
+    items_measured: int
+    automatic_steps: int
+    skipped: int
+    goal_percent: int
+
+
+class MetricsDeadlineOut(BaseModel):
+    days: int
+    cost_per_day: float | None
+    open_past: int
+    open_total: int
+    days_past_total: int
+    cost_so_far: float | None
+    reaching_in_3_days: int
+
+
+class DepartmentCountOut(BaseModel):
+    department_name: str
+    count: int
+
+
+class KeyDateChangesOut(BaseModel):
+    by_department: list[DepartmentCountOut]
+    total: int
+    unlocked: int
+    items_at_limit: int
+
+
+class WaitingReasonOut(BaseModel):
+    label: str
+    days: int
+
+
+class MetricsWaitingOut(BaseModel):
+    by_reason: list[WaitingReasonOut]
+    open_waiting_steps: int
+    waiting_days_total: int
+    passed_cap: int
+
+
+class ReworkOut(BaseModel):
+    sent_back_or_reopened: int
+    reassigned: int
+    on_behalf: int
+    backdated: int
+
+
+class WeekPointOut(BaseModel):
+    week_start: date
+    avg_cycle_days: float | None
+    on_time_by_step: float | None
+
+
+class StatusCountsOut(BaseModel):
+    in_progress: int
+    at_risk: int
+    delayed: int
+    completed: int
+
+
+class DepartmentDelayOut(BaseModel):
+    department_name: str
+    days: float
+
+
+class PeriodSummaryOut(BaseModel):
+    completed_items: int
+    avg_cycle_days: float | None
+    est_cost_of_delay: float | None
+    late_days: int
+    cost_per_day_late: float | None
+
+
+class MetricsOut(_Out):
+    on_time: MetricsOnTimeOut
+    deadline: MetricsDeadlineOut | None
+    key_date_changes: KeyDateChangesOut
+    waiting: MetricsWaitingOut
+    rework: ReworkOut
+    weekly: list[WeekPointOut]
+    status_counts: StatusCountsOut
+    avg_delay_by_department: list[DepartmentDelayOut]
+    summary: PeriodSummaryOut
+
+
 class AlertOut(_Out):
     id: uuid.UUID
     instance_id: uuid.UUID
@@ -404,6 +715,15 @@ class AlertOut(_Out):
     opened_at: datetime
     created_at: datetime
     acknowledged_at: datetime | None
+    item_reference: str
+    step_name: str
+    department_name: str
+    owner_name: str | None
+    overdue_days: int
+    branch_id: uuid.UUID
+    acknowledged_by_me: bool
+    # The step instance's status: pending, open, waiting_external, done or skipped.
+    step_status: str
 
 
 # --- audit ------------------------------------------------------------------------------------
@@ -423,12 +743,41 @@ class AuditEntryOut(_Out):
     reason: str | None
     workspace_id: uuid.UUID | None
 
+    @computed_field
+    @property
+    def backdated(self) -> bool:
+        """A completion entered with a date before the day it was recorded."""
+        return any(isinstance(c, dict) and c.get("field") == BACKDATED_FIELD for c in self.changes)
+
 
 class AuditPage(BaseModel):
     items: list[AuditEntryOut]
     total: int
     page: int
     page_size: int
+
+
+# --- public (before sign-in) and development sign-in -------------------------------------------
+
+
+class PublicOrganisationOut(BaseModel):
+    """Branding for the sign-in page. For ``kind == "staff"`` every other field is null."""
+
+    kind: Literal["organisation", "staff"]
+    name: str | None = None
+    display_name: str | None = None
+    tagline: str | None = None
+    logo_url: str | None = None
+    colours: dict | None = None
+    identity_org_id: str | None = None
+
+
+class DevTokenIn(_In):
+    email: str
+
+
+class DevTokenOut(BaseModel):
+    access_token: str
 
 
 # --- platform staff ---------------------------------------------------------------------------

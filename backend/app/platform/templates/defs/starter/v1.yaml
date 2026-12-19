@@ -23,6 +23,50 @@ departments:
 option_lists:
   - name: Priorities
     values: [Low, Normal, High]
+  # System lists the screens find by key. Colours are the mockup defaults.
+  - name: Item status
+    key: item_status
+    values:
+      - {label: In progress, colour: "#3B82F6"}
+      - {label: At risk, colour: "#F59E0B"}
+      - {label: Delayed, colour: "#EF4444"}
+      - {label: Completed, colour: "#10B981"}
+      - {label: Cancelled, colour: "#6B7280"}
+  - name: Risk level
+    key: risk_level
+    values:
+      - {label: Low, colour: "#10B981"}
+      - {label: Medium, colour: "#F59E0B"}
+      - {label: High, colour: "#F97316"}
+      - {label: Critical, colour: "#DC2626"}
+  - name: Escalation level
+    key: escalation_level
+    values:
+      - {label: Due, colour: "#6B7280"}
+      - {label: Late, colour: "#F59E0B"}
+      - {label: With department head, colour: "#F97316"}
+      - {label: With management, colour: "#DC2626"}
+  - name: Urgency
+    key: urgency
+    values:
+      - {label: Normal, colour: "#6B7280"}
+      - {label: Urgent, colour: "#F59E0B"}
+      - {label: Critical, colour: "#DC2626"}
+  - name: Waiting on
+    key: waiting_on
+    values:
+      - {label: Supplier, colour: "#0F766E"}
+      - {label: Bank, colour: "#3B82F6"}
+      - {label: Client, colour: "#0EA5E9"}
+      - {label: Regulator, colour: "#6B7280"}
+      - {label: Other, colour: "#9CA3AF"}
+  - name: Delay reason
+    key: delay_reason
+    values:
+      - {label: Waiting on information, colour: "#F59E0B"}
+      - {label: Workload, colour: "#8B5CF6"}
+      - {label: Waiting on approval, colour: "#EF4444"}
+      - {label: Other, colour: "#9CA3AF"}
 
 fields:
   - {key: summary, label: Summary, type: text, required: true, on_create: true}
