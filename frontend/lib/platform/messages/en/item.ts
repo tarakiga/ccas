@@ -10,7 +10,7 @@ const item = {
   'item.notFound.title': 'We could not find this {item}',
   'item.notFound.body': 'It may have been removed, or it belongs to an organisation or workspace you cannot see.',
   'item.back': 'Back to {items}',
-  'item.closed': 'This item is no longer open.',
+  'item.closed': 'This {item} is no longer open.',
 
   'item.sub.two': '{first} · {second} · {branch}',
   'item.sub.one': '{first} · {branch}',

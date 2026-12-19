@@ -118,3 +118,33 @@ export function stepActions(ctx: StepActionContext): StepActions {
     reopen: finished && manages && !(step.automatic && step.kit === null),
   }
 }
+
+export interface KeyDateContext {
+  me: Me
+  level: Level
+  departments: Department[]
+  item: {
+    status: string
+    key_date_changes: number
+    key_date_change_limit: number | null
+    /** Every step of the item (the API creates one per step of the item's workflow version). */
+    steps: { department_id: string }[]
+  }
+}
+
+/**
+ * Who may change an item's key date ("Update {key date}"). Mirrors
+ * `manage.change_key_date`: an open item; an administrator, or the head of a
+ * department that owns a step of the item's workflow version; and, for
+ * anyone but an administrator, fewer changes so far than the on-time rule's
+ * limit. Level 1 (ruling R7) and auditors never see it.
+ */
+export function canChangeKeyDate({ me, level, departments, item }: KeyDateContext): boolean {
+  if (me.status !== 'active' || item.status !== 'open') return false
+  if (level === '1' || level === 'auditor' || !isLevel(level)) return false
+  if (level === 'admin') return true
+  const owning = new Set(item.steps.map((s) => s.department_id))
+  const heads = departments.some((d) => d.head_person_id === me.id && owning.has(d.id))
+  const underLimit = item.key_date_change_limit === null || item.key_date_changes < item.key_date_change_limit
+  return heads && underLimit
+}

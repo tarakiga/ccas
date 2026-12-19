@@ -269,7 +269,8 @@ beforeEach(() => {
 test('overview lists fields in order and key date line', async () => {
   serve()
   const launcher = { openItemForm: jest.fn() }
-  renderPage({ launcher })
+  // The head of Customs, which owns steps on this item: may update the key date.
+  renderPage({ launcher, me: { id: 'p9' } })
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Shipment SHP-1' })).toBeInTheDocument()
   // Status from the API's display_status (no item_status list: the template default), and the risk.
@@ -297,6 +298,30 @@ test('overview lists fields in order and key date line', async () => {
   expect(launcher.openItemForm).toHaveBeenCalledWith({ mode: 'edit', item: { id: 'item1' } })
   await userEvent.click(screen.getByRole('button', { name: 'Update arrival date' }))
   expect(launcher.openItemForm).toHaveBeenCalledWith({ mode: 'keyDate', item: { id: 'item1' } })
+})
+
+test.each([
+  ['a level 2 person who heads no department of the item', '2', 'p1', 1, false],
+  ['the head of a department with a step on the item', '2', 'p9', 1, true],
+  ['that head once the limit is reached', '2', 'p9', 2, false],
+  ['an administrator once the limit is reached', 'admin', 'p1', 2, true],
+  ['a level 1 head', '1', 'p9', 0, false],
+  ['an auditor', 'auditor', 'p1', 0, false],
+] as const)('update key date for %s: %s', async (_who, level, id, changes, shown) => {
+  serve({ item: makeItem({ key_date_changes: changes }) })
+  renderPage({ level, me: { id } })
+  await screen.findByRole('heading', { level: 1, name: 'Shipment SHP-1' })
+  const button = screen.queryByRole('button', { name: 'Update arrival date' })
+  if (shown) expect(button).toBeInTheDocument()
+  else expect(button).not.toBeInTheDocument()
+})
+
+test('a head of a department with no step on the item gets no key date button', async () => {
+  serve()
+  renderPage({ me: { id: 'p8' }, departments: [...DEPARTMENTS, { id: 'd3', name: 'Finance', head_person_id: 'p8' }] })
+  await screen.findByRole('heading', { level: 1, name: 'Shipment SHP-1' })
+  expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Update arrival date' })).not.toBeInTheDocument()
 })
 
 test('overview shows finish by and limit reached', async () => {
@@ -405,7 +430,7 @@ test('closed item shows no longer open', async () => {
   serve({ item: makeItem({ status: 'done', display_status: 'closed', steps }) })
   renderPage({ tab: 'workflow', level: 'admin' })
 
-  expect(await screen.findByText('This item is no longer open.')).toBeInTheDocument()
+  expect(await screen.findByText('This shipment is no longer open.')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Back to shipments' })).toHaveAttribute('href', '/items')
   // The header's status badge reads the closed item's status.
   expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toHaveTextContent('Completed')
@@ -413,6 +438,23 @@ test('closed item shows no longer open', async () => {
   // No step actions at all on a closed item, even for an admin.
   expect(screen.queryByRole('button', { name: /^Reopen/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^Complete/ })).not.toBeInTheDocument()
+})
+
+test('level 1 on a closed item sees read-only access', async () => {
+  serve({ item: makeItem({ status: 'cancelled', display_status: 'closed' }) })
+  renderPage({ level: '1' })
+  await screen.findByText('This shipment is no longer open.')
+  expect(screen.getByText('Read-only access')).toBeInTheDocument()
+  expect(screen.queryByText('Limited access: you can complete your own steps')).not.toBeInTheDocument()
+})
+
+test('step dialog targets use the item workspace', async () => {
+  serve()
+  const dialogs = dialogsMock()
+  renderPage({ tab: 'workflow', level: 'admin', dialogs })
+  const prep = await screen.findByRole('region', { name: 'Preparation' })
+  await userEvent.click(within(prep).getByRole('button', { name: 'Reopen Collect documents' }))
+  expect(dialogs.openReopen).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1' }))
 })
 
 test('read-only badge for level 1', async () => {

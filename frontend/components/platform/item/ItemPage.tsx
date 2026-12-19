@@ -30,7 +30,7 @@ import {
 } from '@/lib/platform/api/endpoints/items'
 import { lower } from '@/lib/platform/forms/validate'
 import { t } from '@/lib/platform/messages'
-import { can } from '@/lib/platform/permissions'
+import { can, canChangeKeyDate } from '@/lib/platform/permissions'
 import { useSession, type Session } from '@/lib/platform/session/useSession'
 import { ActivityTab } from './ActivityTab'
 import { ByDepartmentTab } from './ByDepartmentTab'
@@ -96,27 +96,37 @@ function Header({ item, session, fields }: { item: ItemDetail; session: Session;
       : branchText
 
   const open = item.status === 'open'
-  let actions: ReactNode = null
-  if (can(level, 'editItem')) {
-    actions = open ? (
-      <>
-        <button type="button" className={SECONDARY} onClick={() => launcher.openItemForm({ mode: 'edit', item: { id: item.id } })}>
-          {t('item.action.edit')}
-        </button>
-        {keyField ? (
-          <button
-            type="button"
-            className={PRIMARY}
-            onClick={() => launcher.openItemForm({ mode: 'keyDate', item: { id: item.id } })}
-          >
-            {t('item.action.updateKeyDate', { keyDate: lower(keyField.label) })}
-          </button>
-        ) : null}
-      </>
-    ) : null
-  } else {
-    actions = (
-      <OptionBadge list={undefined} label={level === '1' ? t('item.limited') : t('item.readOnly')} fallbackColour={NEUTRAL} />
+  const canEdit = can(level, 'editItem')
+  const canKeyDate = keyField !== undefined && canChangeKeyDate({ me: session.me, level, departments: session.departments, item })
+  const actions: ReactNode[] = []
+  if (canEdit && open) {
+    actions.push(
+      <button key="edit" type="button" className={SECONDARY} onClick={() => launcher.openItemForm({ mode: 'edit', item: { id: item.id } })}>
+        {t('item.action.edit')}
+      </button>,
+    )
+  }
+  if (canKeyDate && keyField) {
+    actions.push(
+      <button
+        key="keyDate"
+        type="button"
+        className={PRIMARY}
+        onClick={() => launcher.openItemForm({ mode: 'keyDate', item: { id: item.id } })}
+      >
+        {t('item.action.updateKeyDate', { keyDate: lower(keyField.label) })}
+      </button>,
+    )
+  }
+  if (!canEdit) {
+    // Level 1 may complete their own steps (ruling R7), but not on a closed item.
+    actions.push(
+      <OptionBadge
+        key="access"
+        list={undefined}
+        label={level === '1' && open ? t('item.limited') : t('item.readOnly')}
+        fallbackColour={NEUTRAL}
+      />,
     )
   }
 
@@ -144,7 +154,7 @@ function Header({ item, session, fields }: { item: ItemDetail; session: Session;
         <p className="mt-2 break-words text-sm text-slate-600">{sub}</p>
         {keyField ? <p className="mt-1 break-words text-sm text-slate-600">{keyDateLine(item, keyField, session)}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions.length ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   )
 }
@@ -236,7 +246,7 @@ export function ItemPage({ itemId, tab }: ItemPageProps) {
       <Header item={item} session={session} fields={fields} />
       {open ? null : (
         <div role="status" className="mb-6 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-800">
-          <p className="font-medium">{t('item.closed')}</p>
+          <p className="font-medium">{t('item.closed', { item: itemOne })}</p>
           <p className="mt-1">{back}</p>
         </div>
       )}

@@ -4,6 +4,7 @@ import uuid
 from datetime import date
 
 from fastapi import Depends, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.platform.api import schemas as sc
@@ -20,7 +21,7 @@ from app.platform.org.models import Person
 from app.platform.views.common import overdue_days, risk_for
 from app.platform.views.item_detail import StepContext, item_detail, step_context
 from app.platform.views.items_list import item_display_status, list_items
-from app.platform.workflow.models import Stage, Step
+from app.platform.workflow.models import Step
 
 router = platform_api_router()
 TAGS = ["platform: items"]
@@ -32,11 +33,12 @@ WORKER = require("1")
 def instance_out(
     s: Session, inst: StepInstance, step: Step | None = None, ctx: StepContext | None = None
 ) -> sc.StepInstanceOut:
+    """One step instance. Pass ``ctx`` (from ``step_context``) when reading several
+    steps of one item, so shared rows load once."""
     step = step or s.get(Step, inst.step_id)
     if ctx is None:
-        ctx = step_context(s, s.get(Item, inst.item_id), [step.id])
-    stage = s.get(Stage, step.stage_id)
-    owner = s.get(Person, inst.owner_person_id) if inst.owner_person_id else None
+        ctx = step_context(s, s.get(Item, inst.item_id), [(inst, step)])
+    stage = ctx.stages[step.stage_id]
     active = inst.status in ACTIVE_STEP_STATUSES
     rework = ctx.rework.get(step.name) if active else None
     return sc.StepInstanceOut(
@@ -46,7 +48,7 @@ def instance_out(
         done_on=inst.done_on, completed_by=inst.completed_by,
         on_behalf_reason=inst.on_behalf_reason, backdated=inst.backdated, values=inst.values,
         escalation_level=inst.escalation_level, lock_version=inst.lock_version,
-        waiting_party_label=manage.option_label(s, inst.waiting_party_value_id),
+        waiting_party_label=ctx.waiting_labels.get(inst.waiting_party_value_id),
         waiting_expected_on=inst.waiting_expected_on, waiting_since=inst.waiting_since,
         owner_role_id=step.owner_role_id, alternate_role_id=step.alternate_role_id,
         optional=step.optional, automatic=step.automatic, critical=step.critical, kit=step.kit,
@@ -58,13 +60,28 @@ def instance_out(
                             option_list_id=f.option_list_id, position=f.position)
             for f in ctx.fields.get(step.id, [])
         ],
-        owner_name=owner.full_name if owner else None,
+        owner_name=ctx.owner_names.get(inst.owner_person_id),
         overdue_days=(
             overdue_days(ctx.cal, ctx.workspace, inst.target_date, ctx.today) if active else 0
         ),
         rework_by=rework[0] if rework else None,
         rework_reason=rework[1] if rework else None,
     )
+
+
+def instances_out(s: Session, instances: list[StepInstance]) -> list[sc.StepInstanceOut]:
+    """Several step instances of one item (the steps a completion opened), with one
+    shared ``step_context``."""
+    if not instances:
+        return []
+    steps = {
+        st.id: st for st in s.scalars(
+            select(Step).where(Step.id.in_({inst.step_id for inst in instances}))
+        )
+    }
+    pairs = [(inst, steps[inst.step_id]) for inst in instances]
+    ctx = step_context(s, s.get(Item, instances[0].item_id), pairs)
+    return [instance_out(s, inst, step, ctx) for inst, step in pairs]
 
 
 def _change_limit(on_time: dict | None) -> int | None:
@@ -75,7 +92,7 @@ def _change_limit(on_time: dict | None) -> int | None:
 def item_out(s: Session, item_id: uuid.UUID, today: date | None = None) -> sc.ItemOut:
     detail = item_detail(s, item_id)
     item = detail.item
-    ctx = step_context(s, item, [step.id for _, step in detail.steps], today=today)
+    ctx = step_context(s, item, detail.steps, today=today)
     steps = [instance_out(s, inst, step, ctx) for inst, step in detail.steps]
     active = [st for st in steps if st.status in ACTIVE_STEP_STATUSES]
     return sc.ItemOut(
@@ -197,7 +214,7 @@ def complete(
         values=body.values, done_on=body.done_on, on_behalf_reason=body.on_behalf_reason,
         delay_reason_value_id=body.delay_reason_value_id, note=body.note,
     )
-    return sc.OpenedOut(opened=[instance_out(s, inst) for inst in opened])
+    return sc.OpenedOut(opened=instances_out(s, opened))
 
 
 @router.post("/steps/{instance_id}/skip", response_model=sc.OpenedOut, tags=TAGS)
@@ -209,7 +226,7 @@ def skip(
         s, actor_person=person, instance_id=instance_id, lock_version=body.lock_version,
         values={}, on_behalf_reason=body.on_behalf_reason, skip=True,
     )
-    return sc.OpenedOut(opened=[instance_out(s, inst) for inst in opened])
+    return sc.OpenedOut(opened=instances_out(s, opened))
 
 
 @router.post("/steps/{instance_id}/reassign", response_model=sc.StepInstanceOut, tags=TAGS)

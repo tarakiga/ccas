@@ -39,6 +39,8 @@ export function stepDefinition(step: ItemStep): Step {
   return {
     id: step.step_id,
     key: step.step_key,
+    // The instance carries its stage's key, not its id; `stepActions` never reads
+    // the stage, so the key stands in (published stage ids change on republish).
     stage_id: step.stage_key,
     name: step.step_name,
     department_id: step.department_id,
@@ -77,7 +79,7 @@ export function roleName(session: Session, id: string): string {
 
 export function itemStepTarget(session: Session, item: ItemDetail, step: ItemStep): StepDialogTarget {
   return {
-    workspaceId: session.workspace.id,
+    workspaceId: item.workspace_id,
     itemId: item.id,
     itemReference: item.reference,
     branchId: item.branch_id,

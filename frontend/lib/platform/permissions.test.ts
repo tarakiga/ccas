@@ -1,4 +1,4 @@
-import { can, stepActions, type Level } from './permissions'
+import { can, canChangeKeyDate, stepActions, type Level } from './permissions'
 import type { Department, Me, Step, StepInstance } from './api/types'
 
 const LEVELS: Level[] = ['1', '2', '3', 'admin', 'auditor']
@@ -238,4 +238,39 @@ test('level 1 department head gets no step action without owning or holding the 
     departments,
   })
   expect(holder).toEqual({ complete: 'own', skip: false, waiting: false, sendBack: false, reassign: false, reopen: false })
+})
+
+describe('canChangeKeyDate (mirrors manage.change_key_date)', () => {
+  const heads: Department[] = [
+    { id: 'd1', name: 'Customs', head_person_id: 'p-me' },
+    { id: 'd2', name: 'Finance', head_person_id: 'p-me' },
+  ]
+  const item = (over: Partial<Parameters<typeof canChangeKeyDate>[0]['item']> = {}) => ({
+    status: 'open',
+    key_date_changes: 0,
+    key_date_change_limit: 2 as number | null,
+    steps: [{ department_id: 'd1' }],
+    ...over,
+  })
+  const check = (level: Level, it = item(), departments = heads, person = me()) =>
+    canChangeKeyDate({ me: person, level, departments, item: it })
+
+  test('head of a department with a step on the item, under the limit', () => {
+    expect(check('2')).toBe(true)
+    expect(check('3')).toBe(true)
+    expect(check('2', item({ key_date_change_limit: null, key_date_changes: 9 }))).toBe(true)
+  })
+  test('not at or past the limit unless admin', () => {
+    expect(check('2', item({ key_date_changes: 2 }))).toBe(false)
+    expect(check('admin', item({ key_date_changes: 5 }), [])).toBe(true)
+  })
+  test('heads only count for departments owning a step on the item', () => {
+    expect(check('2', item({ steps: [{ department_id: 'd9' }] }))).toBe(false)
+  })
+  test('never level 1, auditors, inactive people or closed items', () => {
+    expect(check('1')).toBe(false)
+    expect(check('auditor')).toBe(false)
+    expect(check('admin', item({ status: 'done' }))).toBe(false)
+    expect(check('admin', item(), heads, me({ status: 'inactive' }))).toBe(false)
+  })
 })

@@ -10,10 +10,11 @@ import uuid
 from datetime import date
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.platform.api.items import item_out
 from app.platform.audit.models import AuditEntry
 from app.platform.errors import Forbidden, ValidationFailed
 from app.platform.escalation.alerts import alert_rows
@@ -21,12 +22,12 @@ from app.platform.escalation.evaluate import evaluate
 from app.platform.escalation.models import Alert
 from app.platform.escalation.notify import FakeNotifier
 from app.platform.items.manage import reopen_step
+from app.platform.items.models import StepInstance
 from app.platform.org.models import Department, OptionList, OptionValue, Person, Role
 from app.platform.tenancy.rls import set_tenant
 from app.platform.views.items_list import item_display_status, list_items
 from app.platform.views.my_work import unowned_work, work_list
 from app.platform.workflow import drafts
-from app.platform.api.items import item_out
 from app.platform.workflow.models import FieldDefinition, Stage, Step
 from tests.platform.helpers import ACTOR, make_branch, make_person
 from tests.platform.test_api import (  # noqa: F401
@@ -328,6 +329,48 @@ def test_item_steps_carry_their_own_step_after_a_republish(db, org, ws, omar, it
     ship = by_key["ops_b"]
     assert ship.status == "open"
     assert (ship.rework_by, ship.rework_reason) == ("Ada", "Wrong address")
+
+
+def _count_queries(db, fn) -> int:
+    """Statements sent while ``fn`` runs, starting from an empty identity map."""
+    db.flush()
+    db.expire_all()
+    statements = []
+    conn = db.connection()
+
+    def listen(conn_, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(conn, "before_cursor_execute", listen)
+    try:
+        fn()
+    finally:
+        event.remove(conn, "before_cursor_execute", listen)
+    return len(statements)
+
+
+def test_item_read_queries_do_not_grow_with_steps(db, org, branch, ws, omar, items):
+    """Stages, owners and waiting labels load once per item, not once per step."""
+    item_id = items[0].id
+    supplier = _supplier(db, org)
+    instances = list(db.scalars(select(StepInstance).where(StepInstance.item_id == item_id)))
+    # One step waiting on one party, every owned step with Omar, one stage.
+    instances[0].waiting_party_value_id = supplier.id
+    before = _count_queries(db, lambda: item_out(db, item_id, today=TODAY))
+
+    # Every step gets its own stage and owner, and waits on a party.
+    for n, it in enumerate(instances):
+        step = db.get(Step, it.step_id)
+        stage = Stage(organisation_id=org.id, version_id=step.version_id, key=f"x{n}",
+                      name=f"Stage {n}", position=10 + n)
+        db.add(stage)
+        db.flush()
+        step.stage_id = stage.id
+        it.owner_person_id = make_person(db, org, "Operator", f"Owner {n}", branch=branch).id
+        it.waiting_party_value_id = supplier.id
+    assert len(instances) == 5
+    after = _count_queries(db, lambda: item_out(db, item_id, today=TODAY))
+    assert after == before
 
 
 def test_item_api_steps_shape(client, seed):
