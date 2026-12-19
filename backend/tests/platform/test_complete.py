@@ -148,8 +148,15 @@ def test_alternate_role_holder_and_department_head_may_complete(db, org, branch,
     _complete(db, supervisor, _inst(db, item, "first"))
     assert _inst(db, item, "first").completed_by == supervisor.id
 
-    head = make_person(db, org, "Clerk", "Hana", branch=branch)
+    # The head rule applies from level 2 (ruling R7): a level 1 head is refused.
     dept = db.get(Department, db.get(Step, _inst(db, item, "extra").step_id).department_id)
+    clerk = make_person(db, org, "Clerk", "Cleo", branch=branch)
+    dept.head_person_id = clerk.id
+    db.flush()
+    with pytest.raises(Forbidden):
+        _complete(db, clerk, _inst(db, item, "extra"), values={})
+
+    head = make_person(db, org, "Supervisor", "Hana", branch=branch)
     dept.head_person_id = head.id
     db.flush()
     _complete(db, head, _inst(db, item, "extra"), values={})
