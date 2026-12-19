@@ -105,9 +105,12 @@ export function summaryCsv(
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }
 
+/** The UTF-8 byte order mark: without it Excel reads Arabic or accented names as garbage. */
+const BOM = '\uFEFF'
+
 function download(filename: string, text: string): boolean {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const url = URL.createObjectURL(new Blob([BOM + text], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
   link.download = filename

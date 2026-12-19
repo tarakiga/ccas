@@ -100,6 +100,29 @@ it('export waits while a new period loads, so old numbers never get new labels',
   expect(createObjectURL).not.toHaveBeenCalled()
 })
 
+it('the exported file starts with a UTF-8 byte order mark, so Excel reads non-Latin names', async () => {
+  apiFetch.mockResolvedValue(makeMetrics())
+  const blobs: Blob[] = []
+  const createObjectURL = jest.fn((blob: Blob) => {
+    blobs.push(blob)
+    return 'blob:x'
+  })
+  Object.assign(URL, { createObjectURL, revokeObjectURL: jest.fn() })
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  renderPage()
+  await screen.findByLabelText('Period summary')
+  await userEvent.click(screen.getByRole('button', { name: 'Export as CSV' }))
+  expect(blobs).toHaveLength(1)
+  const buffer = await new Promise<ArrayBuffer>((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.readAsArrayBuffer(blobs[0])
+  })
+  const bytes = new Uint8Array(buffer)
+  expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+  click.mockRestore()
+})
+
 describe('csvCell', () => {
   it('neutralises text that would run as a formula', () => {
     expect(csvCell('=SUM(A1)')).toBe(`"'=SUM(A1)"`)
