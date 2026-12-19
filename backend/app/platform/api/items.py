@@ -25,9 +25,12 @@ from app.platform.workflow.models import Step
 
 router = platform_api_router()
 TAGS = ["platform: items"]
-# Step actions need a working level; auditors only read. Who may act on which
-# step (owner, role holder, department head, admin) is decided by the services.
+# Completing and skipping need a working level (level 1 and above); auditors only
+# read. Managing a step or an item (key date, reassign, reopen, send back, waiting)
+# needs level 2 and above, even for a level 1 department head or owner. Who may act
+# on which step (owner, role holder, department head, admin) is decided by the services.
 WORKER = require("1")
+MANAGER = require("2")
 
 
 def instance_out(
@@ -182,7 +185,7 @@ def get_item_activity(
 
 @router.put("/items/{item_id}/key-date", response_model=sc.ItemOut, tags=TAGS)
 def change_key_date(
-    item_id: uuid.UUID, body: sc.KeyDateIn, person: Person = Depends(WORKER),
+    item_id: uuid.UUID, body: sc.KeyDateIn, person: Person = Depends(MANAGER),
     s: Session = Depends(tenant_session),
 ):
     manage.change_key_date(
@@ -233,7 +236,7 @@ def skip(
 
 @router.post("/steps/{instance_id}/reassign", response_model=sc.StepInstanceOut, tags=TAGS)
 def reassign(
-    instance_id: uuid.UUID, body: sc.ReassignIn, person: Person = Depends(WORKER),
+    instance_id: uuid.UUID, body: sc.ReassignIn, person: Person = Depends(MANAGER),
     s: Session = Depends(tenant_session),
 ):
     inst = manage.reassign_step(
@@ -245,7 +248,7 @@ def reassign(
 
 @router.post("/steps/{instance_id}/reopen", response_model=sc.StepInstanceOut, tags=TAGS)
 def reopen(
-    instance_id: uuid.UUID, body: sc.ReasonIn, person: Person = Depends(WORKER),
+    instance_id: uuid.UUID, body: sc.ReasonIn, person: Person = Depends(MANAGER),
     s: Session = Depends(tenant_session),
 ):
     inst = manage.reopen_step(s, actor_person=person, instance_id=instance_id, reason=body.reason)
@@ -254,7 +257,7 @@ def reopen(
 
 @router.post("/steps/{instance_id}/send-back", response_model=sc.StepInstanceOut, tags=TAGS)
 def send_back(
-    instance_id: uuid.UUID, body: sc.SendBackIn, person: Person = Depends(WORKER),
+    instance_id: uuid.UUID, body: sc.SendBackIn, person: Person = Depends(MANAGER),
     s: Session = Depends(tenant_session),
 ):
     inst = manage.send_back(
@@ -266,7 +269,7 @@ def send_back(
 
 @router.post("/steps/{instance_id}/waiting", response_model=sc.StepInstanceOut, tags=TAGS)
 def waiting(
-    instance_id: uuid.UUID, body: sc.WaitingIn, person: Person = Depends(WORKER),
+    instance_id: uuid.UUID, body: sc.WaitingIn, person: Person = Depends(MANAGER),
     s: Session = Depends(tenant_session),
 ):
     inst = manage.set_waiting(

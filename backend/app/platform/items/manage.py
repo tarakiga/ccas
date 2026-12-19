@@ -5,11 +5,13 @@ party, and changing an item's key date. All of these lock the item row first
 (like completion does) and bump ``lock_version`` on every step instance they
 change, so a stale screen cannot overwrite them.
 
-Who may: the head of the step's department or a person at level ``admin``;
-the current owner may also mark a step as waiting. Changing a key date is for
-an admin or the head of a department that has a step in the item's workflow.
-Editing an item's own values is for level 2 and above (checked by the API).
-Cancelling an item is for an admin only.
+Who may: every action here needs level 2 and above (checked by the API, so a
+level 1 department head or owner is refused). Within that, the head of the
+step's department or a person at level ``admin``; the current owner may also
+mark a step as waiting. Changing a key date is for an admin or the head of a
+department that has a step in the item's workflow. Editing an item's own
+values is for level 2 and above (checked by the API). Cancelling an item is
+for an admin only.
 
 Only an open item can be changed; a step of a done item may still be reopened
 (which reopens the item), but nothing happens to a cancelled item any more.

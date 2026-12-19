@@ -2,6 +2,12 @@
  * What a person may do, by the same rules the API uses. The frontend only hides
  * actions with these; the API stays the authority and its 403/409/422 replies
  * are shown in place.
+ *
+ * Level 1 (ruling R7): completes, or skips an optional step, as the current
+ * owner or a holder of the step's role at the item's branch. Nothing else
+ * changes data: the API refuses level 1 on key
+ * date, reassign, reopen, send back and waiting (`require("2")` in
+ * `backend/app/platform/api/items.py`), and on creating and editing items.
  */
 import type { Department, Me, Step, StepInstance } from './api/types'
 
@@ -58,8 +64,9 @@ const FINISHED = new Set(['done', 'skipped'])
 /**
  * Mirrors `backend/app/platform/items/complete.py` and `manage.py`:
  *
- * - Every step route needs level 1 or above, so an auditor gets nothing, and so
- *   does a deactivated person.
+ * - Complete and skip need level 1 or above; waiting, send back, reassign and
+ *   reopen need level 2 or above. An auditor gets nothing, and so does a
+ *   deactivated person.
  * - Complete (and skip, for an optional step) needs an open step that no
  *   module completes. `own` for the current owner, a holder of the owner or
  *   alternate role (at the item's branch or all branches) or the department
@@ -100,11 +107,10 @@ export function stepActions(ctx: StepActionContext): StepActions {
   }
 
   if (level === '1') {
-    // Deliberate frontend restriction beyond the backend (ruling R7): level 1
-    // may complete, or skip an optional step, only as the current owner or a
-    // holder of the step's role at the item's branch, and never sees waiting,
-    // send back, reassign or reopen, even as department head or current owner.
-    // (The API would also let a level-1 owner mark a step as waiting.)
+    // Ruling R7: level 1 may complete, or skip an optional step, only as the
+    // current owner or a holder of the step's role at the item's branch. The
+    // API refuses level 1 on waiting, send back, reassign and reopen (level 2
+    // and above), even as department head or current owner, so none is shown.
     const own = complete !== null && (isOwner || holdsRole) ? 'own' : null
     return { ...none, complete: own, skip: own !== null && step.optional }
   }
@@ -168,7 +174,7 @@ export function headsItemDepartment(
  * `manage.change_key_date`: an open item; an administrator, or the head of a
  * department that owns a step of the item's workflow version; and, for
  * anyone but an administrator, fewer changes so far than the on-time rule's
- * limit. Level 1 (ruling R7) and auditors never see it.
+ * limit. The API refuses level 1 (ruling R7) and auditors, so they never see it.
  */
 export function canChangeKeyDate({ me, level, departments, item }: KeyDateContext): boolean {
   if (me.status !== 'active' || item.status !== 'open') return false
