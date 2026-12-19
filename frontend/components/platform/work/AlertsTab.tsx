@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/platform/ui/EmptyState'
 import { OptionBadge } from '@/components/platform/ui/OptionBadge'
 import { PageHeader } from '@/components/platform/ui/PageHeader'
 import { SegmentedControl } from '@/components/platform/ui/SegmentedControl'
+import { alertText } from '@/lib/platform/alerts'
 import { todayIn, useAcknowledge, useAlerts, type AlertRow } from '@/lib/platform/api/endpoints/work'
 import { t } from '@/lib/platform/messages'
 import { can } from '@/lib/platform/permissions'
@@ -24,20 +25,6 @@ export const ALERT_ROWS = 14
 export const FILTER_LEVELS = [4, 3, 2] as const
 
 type LevelFilter = 'all' | `${(typeof FILTER_LEVELS)[number]}`
-
-const ACTIVE_STEP = new Set(['open', 'waiting_external'])
-
-/**
- * "<step> is N days overdue"; for an open step not yet overdue (a due alert)
- * "<step> is due today"; for a waiting step not counted as overdue, that it is
- * waiting; closed copy only once the step is neither open nor waiting.
- */
-export function alertText(a: Pick<AlertRow, 'step_name' | 'step_status' | 'overdue_days'>): string {
-  if (!ACTIVE_STEP.has(a.step_status)) return t('alerts.rowClosed', { step: a.step_name })
-  if (a.overdue_days > 0) return t('alerts.row', { step: a.step_name, count: a.overdue_days })
-  if (a.step_status === 'waiting_external') return t('alerts.rowWaiting', { step: a.step_name })
-  return t('alerts.rowDue', { step: a.step_name })
-}
 
 export function AlertsTab() {
   const session = useSession()

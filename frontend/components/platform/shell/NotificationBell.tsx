@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { Bell } from 'lucide-react'
+import { alertSubText } from '@/lib/platform/alerts'
 import { useUnreadAlerts } from '@/lib/platform/api/endpoints/work'
 import { t } from '@/lib/platform/messages'
 import { useSession } from '@/lib/platform/session/useSession'
@@ -66,7 +67,6 @@ export function NotificationBell() {
           ) : (
             top.map((a) => {
               const level = escalationLabel(optionByKey, a.level)
-              const vars = { count: a.overdue_days, owner: a.owner_name ?? '' }
               return (
                 <Link
                   key={a.id}
@@ -83,7 +83,7 @@ export function NotificationBell() {
                       {t('shell.bell.row', { ref: a.item_reference, step: a.step_name })}
                     </span>
                     <span className="block truncate text-xs text-slate-600">
-                      {a.owner_name ? t('shell.bell.sub', vars) : t('shell.bell.subNoOwner', vars)}
+                      {alertSubText(a)}
                     </span>
                   </span>
                 </Link>

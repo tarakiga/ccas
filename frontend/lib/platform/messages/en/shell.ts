@@ -57,6 +57,12 @@ const shell = {
   'shell.bell.sub_other': '{count} days overdue, owner {owner}',
   'shell.bell.subNoOwner_one': '{count} day overdue, no owner',
   'shell.bell.subNoOwner_other': '{count} days overdue, no owner',
+  'shell.bell.due': 'Due today, owner {owner}',
+  'shell.bell.dueNoOwner': 'Due today, no owner',
+  'shell.bell.waiting': 'Waiting on an external party, owner {owner}',
+  'shell.bell.waitingNoOwner': 'Waiting on an external party, no owner',
+  'shell.bell.closed': 'No longer open, owner {owner}',
+  'shell.bell.closedNoOwner': 'No longer open, no owner',
   'shell.bell.viewAll': 'View all alerts',
   'shell.bell.error': 'We could not load your notifications.',
   // Template defaults for the `escalation_level` list, by position: ladder levels 1 to 4.
