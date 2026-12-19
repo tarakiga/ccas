@@ -30,6 +30,7 @@ from app.platform.items.models import (
 from app.platform.org.models import Department
 from app.platform.tenancy.models import Organisation
 from app.platform.views.common import (
+    overdue_condition,
     overdue_cutoff,
     overdue_rows,
     soon_limit,
@@ -238,7 +239,7 @@ def metrics(
         waiting=_waiting(s, cal, mode, active, today, cap),
         rework=_rework(s, scope, audited, audit_period, starts, ends),
         weekly=_weekly(s, workspace_id, branch_id, cycles, week0, period_to),
-        status_counts={**_open_status(s, cal, workspace, scope, today), "completed": completed},
+        status_counts={**_open_status(s, cal, workspace, scope, today, cap), "completed": completed},
         avg_delay_by_department=_avg_delay(s, workspace, cal, today, active, cap),
         summary={
             "completed_items": completed,
@@ -482,9 +483,11 @@ def _weekly(s, workspace_id, branch_id, cycles, week0, period_to) -> list[dict]:
     ]
 
 
-def _open_status(s, cal, workspace, scope, today) -> dict:
-    """Open items now: delayed (a step past its target), at risk (not delayed, a step due
-    by the next counted day) or in progress. The same rules as the Items list filters."""
+def _open_status(s, cal, workspace, scope, today, cap) -> dict:
+    """Open items now: delayed (an overdue step by the one rule, ``overdue_condition``:
+    an open step past its target, or a waiting step past the waiting ``cap``), at risk
+    (not delayed, an open step due by the next counted day) or in progress. The same
+    rules as the Items list's ``due`` filter and ``display_status``."""
     cutoff = overdue_cutoff(cal, workspace, today)
 
     def active_step(*where):
@@ -496,8 +499,12 @@ def _open_status(s, cal, workspace, scope, today) -> dict:
 
     flags = (
         select(
-            active_step(StepInstance.target_date < cutoff).label("delayed"),
             active_step(
+                overdue_condition(cutoff, waited_past(cal, workspace, today, cap))
+            ).label("delayed"),
+            active_step(
+                # A waiting step's clock is paused: it is never due soon.
+                StepInstance.status == "open",
                 StepInstance.target_date >= cutoff,
                 StepInstance.target_date <= soon_limit(cal, workspace, today),
             ).label("soon"),

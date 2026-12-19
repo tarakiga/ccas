@@ -27,6 +27,7 @@ from app.platform.org.models import Department, OptionList, OptionValue, Person,
 from app.platform.tenancy.rls import set_tenant
 from app.platform.views.insights import insights
 from app.platform.views.items_list import item_display_status, list_items
+from app.platform.views.metrics import metrics
 from app.platform.views.my_work import unowned_work, work_list
 from app.platform.workflow import drafts
 from app.platform.workflow.models import FieldDefinition, Stage, Step
@@ -682,3 +683,22 @@ def test_waiting_step_is_overdue_only_past_the_waiting_cap_everywhere(db, org, w
     late = {r.instance_id: r.overdue_days for r in alert_rows(db, person_id=omar.id,
                                                              today=TODAY)}
     assert (late[inside.id], late[past.id]) == (0, days)
+
+
+def test_metrics_status_counts_follow_the_items_list(db, org, ws, omar, items):
+    """Metrics' delayed and at risk use the Items list rule: a waiting step inside the
+    waiting cap is neither delayed (even past its target) nor due soon."""
+    i1, i2, i3 = items
+    set_inst(db, i1, "ops_a", status="waiting_external", target_date=MON, waiting_since=TUE)
+    set_inst(db, i2, "ops_a", status="waiting_external", target_date=MON,
+             waiting_since=date(2026, 12, 21))
+    set_inst(db, i3, "ops_a", status="waiting_external", target_date=TODAY, waiting_since=TUE)
+
+    rows = {r.id: r.display_status for r in list_items(db, workspace_id=ws.id, today=TODAY).items}
+    assert rows == {i1.id: "open", i2.id: "overdue", i3.id: "open"}
+    counts = metrics(db, workspace_id=ws.id, today=TODAY).status_counts
+    assert (counts["delayed"], counts["at_risk"], counts["in_progress"]) == (
+        list(rows.values()).count("overdue"), list(rows.values()).count("at_risk"),
+        list(rows.values()).count("open"),
+    )
+    assert (counts["delayed"], counts["at_risk"], counts["in_progress"]) == (1, 0, 2)
