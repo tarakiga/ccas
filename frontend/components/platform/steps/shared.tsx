@@ -60,11 +60,16 @@ export function MessageDialog({
   title,
   subtitle,
   message,
+  detail,
+  tone = 'lock',
   onClose,
 }: {
   title: string
   subtitle?: string
   message: string
+  /** The API's last refusal (403 or 409) that led here, shown first. */
+  detail?: string | null
+  tone?: 'info' | 'lock'
   onClose: () => void
 }) {
   return (
@@ -81,7 +86,20 @@ export function MessageDialog({
         </div>
       }
     >
-      <Notice tone="lock">{message}</Notice>
+      <div className="space-y-3">
+        {detail ? (
+          <div role="alert">
+            <Notice tone="warn">{detail}</Notice>
+          </div>
+        ) : null}
+        {tone === 'info' ? (
+          <p role="status" className="text-sm text-slate-700">
+            {message}
+          </p>
+        ) : (
+          <Notice tone="lock">{message}</Notice>
+        )}
+      </div>
     </Dialog>
   )
 }

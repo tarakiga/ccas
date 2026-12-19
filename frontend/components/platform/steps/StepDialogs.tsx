@@ -134,7 +134,7 @@ function subtitleFor(kind: Kind, item: ItemDetail, instanceId: string): string {
   return t('steps.subtitle', { ref: item.reference, number, step: step.step_name })
 }
 
-function useActionHandlers(target: StepDialogTarget) {
+function useActionHandlers(target: StepDialogTarget, onRefused: (message: string) => void) {
   const client = useQueryClient()
   const refresh = useCallback(
     () =>
@@ -147,14 +147,17 @@ function useActionHandlers(target: StepDialogTarget) {
   const fail = useCallback(
     (error: unknown, fieldMap?: (key: string) => string): never => {
       if (error instanceof ApiError && (error.status === 403 || error.status === 409)) {
+        const shown = error.status === 403 ? t('steps.error.forbidden') : (error.detail ?? t('forms.summary.failed'))
+        // Kept, so the message survives if the refreshed step replaces the form.
+        onRefused(shown)
         void refresh()
-        if (error.status === 403) throw new ApiError(403, { detail: t('steps.error.forbidden') })
+        if (error.status === 403) throw new ApiError(403, { detail: shown })
         throw error
       }
       if (error instanceof ApiError && error.status === 422 && fieldMap) throw renameFieldErrors(error, fieldMap)
       throw error
     },
-    [refresh],
+    [refresh, onRefused],
   )
   return { refresh, fail }
 }
@@ -172,7 +175,8 @@ function StepDialogHost({
 }) {
   const { kind, target } = request
   const item = useItem(target.workspaceId, target.itemId)
-  const { refresh, fail } = useActionHandlers(target)
+  const [refused, setRefused] = useState<string | null>(null)
+  const { refresh, fail } = useActionHandlers(target, setRefused)
   const title = t(TITLES[kind])
 
   const succeed = useCallback(
@@ -183,8 +187,7 @@ function StepDialogHost({
     [onDone, refresh],
   )
 
-  // Nothing shows until the item has loaded (it is usually cached already).
-  if (item.isPending) return null
+  if (item.isPending) return <MessageDialog title={title} message={t('steps.loading')} tone="info" onClose={onClose} />
   if (item.isError || !item.data) {
     return <MessageDialog title={title} message={t('steps.loadFailed')} onClose={onClose} />
   }
@@ -193,7 +196,9 @@ function StepDialogHost({
   const subtitle = subtitleFor(kind, data, target.instanceId)
   if (!step) return <MessageDialog title={title} subtitle={subtitle} message={t('steps.loadFailed')} onClose={onClose} />
   if (data.status !== 'open') {
-    return <MessageDialog title={title} subtitle={subtitle} message={t('steps.locked.itemClosed')} onClose={onClose} />
+    return (
+      <MessageDialog title={title} subtitle={subtitle} detail={refused} message={t('steps.locked.itemClosed')} onClose={onClose} />
+    )
   }
   const actions = itemStepActions(session, data, step)
   if (!allowed(kind, actions, step.status, request.mode)) {
@@ -206,7 +211,7 @@ function StepDialogHost({
         : kind === 'reopen' && finished
           ? t('steps.reopen.locked', { department })
           : t('steps.locked.generic')
-    return <MessageDialog title={title} subtitle={subtitle} message={message} onClose={onClose} />
+    return <MessageDialog title={title} subtitle={subtitle} detail={refused} message={message} onClose={onClose} />
   }
 
   const ctx: StepDialogContext = { session, item: data, step, actions, title, subtitle, close: onClose, succeed, fail }

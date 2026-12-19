@@ -59,11 +59,12 @@ export function WaitingDialog({ ctx }: { ctx: StepDialogContext }) {
     if (note) body.note = note
     try {
       await setWaiting(step.instance_id, body)
+      const party = options.find((o) => o.value === v.party_value_id)?.label ?? ''
+      ctx.succeed(t('steps.waiting.done', { step: step.step_name, party }))
     } catch (e) {
-      ctx.fail(e)
+      // The API checks the note as `reason` (manage.set_waiting uses _reason).
+      ctx.fail(e, (key) => (key === 'reason' ? 'note' : key))
     }
-    const party = options.find((o) => o.value === v.party_value_id)?.label ?? ''
-    ctx.succeed(t('steps.waiting.done', { step: step.step_name, party }))
   }
 
   return (

@@ -33,10 +33,10 @@ export function ReopenDialog({ ctx }: { ctx: StepDialogContext }) {
   async function submit(v: FormValues) {
     try {
       await reopenStep(step.instance_id, { reason: (v.reason ?? '').trim() })
+      ctx.succeed(t('steps.reopen.done', { step: step.step_name }))
     } catch (e) {
       ctx.fail(e)
     }
-    ctx.succeed(t('steps.reopen.done', { step: step.step_name }))
   }
 
   return (

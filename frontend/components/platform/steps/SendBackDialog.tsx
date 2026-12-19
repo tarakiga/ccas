@@ -56,11 +56,11 @@ export function SendBackDialog({ ctx }: { ctx: StepDialogContext }) {
   async function submit(v: FormValues) {
     try {
       await sendBack(step.instance_id, { to_step_key: to.step_key, reason: (v.reason ?? '').trim() })
+      ctx.succeed(t('steps.sendBack.done', { ref: item.reference, step: to.step_name }))
     } catch (e) {
       // A refused target (`to_step_key`) is listed in the error summary.
       ctx.fail(e)
     }
-    ctx.succeed(t('steps.sendBack.done', { ref: item.reference, step: to.step_name }))
   }
 
   return (

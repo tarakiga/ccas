@@ -1,40 +1,41 @@
 'use client'
 
 /**
- * Reassign step (inventory §6.4): who to give the step to (active people at
- * level 2 or above, the step's department first, as "Name · Role, Dept") and
- * a reason, with a note on how lateness follows who held the step. The API
- * checks that the person can own the step and answers a 422 on the field.
+ * Reassign step (inventory §6.4): who to give the step to (the people who may
+ * own it, by the API's rule, the step's department first, as "Name · Role,
+ * Dept") and a reason, with a note on how lateness follows who held the step.
  */
 import { useMemo } from 'react'
 import { FormDialog } from '@/components/platform/forms/FormDialog'
+import type { ItemDetail, ItemStep } from '@/lib/platform/api/endpoints/items'
 import { MAX_REASON, reassignStep, usePeople, type Person } from '@/lib/platform/api/endpoints/steps'
 import type { FieldOption, FormValues, SectionSpec } from '@/lib/platform/forms/types'
 import { t } from '@/lib/platform/messages'
+import { canOwnStep } from '@/lib/platform/permissions'
 import type { Session } from '@/lib/platform/session/useSession'
 import { departmentLabel, Notice, type StepDialogContext } from './shared'
 
-/** Levels that may own and complete steps. */
-const WORKING_LEVELS = new Set(['2', '3', 'admin'])
-
 const OWNER_SOURCES = new Set(['role_at_branch', 'role_all_branches', 'alternate', 'department_head', 'unowned', 'automatic'])
 
-/** The people a step may be given to: active, level 2 or above, not its owner; its department first, then by name. */
-export function reassignOptions(session: Session, people: Person[], departmentId: string, ownerId: string | null): FieldOption[] {
+/**
+ * The people the step may be given to, by the API's rule (`canOwnStep`): its
+ * department first, then by name.
+ */
+export function reassignOptions(session: Session, people: Person[], item: ItemDetail, step: ItemStep): FieldOption[] {
   const roles = new Map(session.roles.map((r) => [r.id, r]))
   return people
-    .filter((p) => p.status === 'active' && p.id !== ownerId && WORKING_LEVELS.has(roles.get(p.role_id)?.level ?? ''))
+    .filter((p) => canOwnStep(p, step, item.branch_id, session.departments))
     .map((p) => {
-      const role = roles.get(p.role_id)!
-      return { person: p, role, same: role.department_id === departmentId }
+      const role = roles.get(p.role_id)
+      return { person: p, role, same: role?.department_id === step.department_id }
     })
     .sort((a, b) => Number(b.same) - Number(a.same) || a.person.full_name.localeCompare(b.person.full_name))
     .map(({ person, role }) => ({
       value: person.id,
       label: t('steps.reassign.person', {
         name: person.full_name,
-        role: role.name,
-        department: departmentLabel(session, role.department_id),
+        role: role?.name ?? t('item.role.unknown'),
+        department: role ? departmentLabel(session, role.department_id) : t('item.department.unknown'),
       }),
     }))
 }
@@ -44,8 +45,8 @@ export function ReassignDialog({ ctx }: { ctx: StepDialogContext }) {
   const people = usePeople()
   const department = departmentLabel(session, step.department_id)
   const options = useMemo(
-    () => reassignOptions(session, people.data ?? [], step.department_id, step.owner_person_id),
-    [session, people.data, step.department_id, step.owner_person_id],
+    () => reassignOptions(session, people.data ?? [], item, step),
+    [session, people.data, item, step],
   )
 
   const sections = useMemo<SectionSpec[]>(
@@ -80,11 +81,11 @@ export function ReassignDialog({ ctx }: { ctx: StepDialogContext }) {
   async function submit(v: FormValues) {
     try {
       await reassignStep(step.instance_id, { to_person_id: v.to_person_id, reason: (v.reason ?? '').trim() })
+      const owner = (people.data ?? []).find((p) => p.id === v.to_person_id)?.full_name ?? ''
+      ctx.succeed(t('steps.reassign.done', { step: step.step_name, owner }))
     } catch (e) {
       ctx.fail(e)
     }
-    const owner = (people.data ?? []).find((p) => p.id === v.to_person_id)?.full_name ?? ''
-    ctx.succeed(t('steps.reassign.done', { step: step.step_name, owner }))
   }
 
   let now: string

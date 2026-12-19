@@ -174,9 +174,12 @@ const PEOPLE = [
   { id: 'p-view', full_name: 'Vic Viewer', role_id: 'r-viewer', status: 'active' },
   { id: 'p-omar', full_name: 'Omar Haddad', role_id: 'r-clerk', status: 'active' },
   { id: 'p-bea', full_name: 'Bea Lead', role_id: 'r-lead', status: 'active' },
+  { id: 'p-head', full_name: 'Hana Head', role_id: 'r-driver', status: 'active' },
+  { id: 'p-otto', full_name: 'Otto Elsewhere', role_id: 'r-clerk', status: 'active', branch_id: 'b2' },
+  { id: 'p-nina', full_name: 'Nina Northside', role_id: 'r-clerk', status: 'active', branch_id: 'b1' },
 ].map((p) => ({
   email: `${p.id}@m.test`,
-  branch_id: null,
+  branch_id: null as string | null,
   away_from: null,
   away_until: null,
   stand_in_person_id: null,
@@ -237,6 +240,12 @@ async function renderDialogs(open: Opener, o: { level?: Level; me?: Partial<Me> 
   return { client }
 }
 
+/** The dialog called `name`, once the item has loaded (the loading dialog shares its title). */
+async function findDialog(name: string): Promise<HTMLElement> {
+  await waitFor(() => expect(screen.queryByText('Loading the step.')).not.toBeInTheDocument())
+  return screen.findByRole('dialog', { name })
+}
+
 const ADMIN = { level: 'admin' as Level, me: { id: 'p-ada', role_id: 'r-admin' } }
 
 function addDays(iso: string, days: number): string {
@@ -254,7 +263,7 @@ test('complete requires on-behalf reason for admin acting on behalf', async () =
   const api = serve(item)
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: true }), ADMIN)
 
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   expect(dialog).toHaveTextContent('SHP-1 · 1.2 Clear customs')
   expect(
     within(dialog).getByText(
@@ -287,7 +296,7 @@ test('level 1 completes own step without date or on-behalf controls', async () =
   const api = serve(item)
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }), { level: '1' })
 
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   expect(within(dialog).queryByLabelText(/Date completed/)).not.toBeInTheDocument()
   expect(within(dialog).queryByLabelText(/Reason for completing on behalf/)).not.toBeInTheDocument()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
@@ -302,7 +311,7 @@ test('level 1 who does not own the step gets no dialog', async () => {
     level: '1',
     me: { id: 'p-view', role_id: 'r-viewer' },
   })
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   expect(await within(dialog).findByText('You cannot do this on this step now. The page shows its latest state.')).toBeInTheDocument()
   expect(within(dialog).queryByRole('button', { name: 'Complete step' })).not.toBeInTheDocument()
   expect(api.posts).toHaveLength(0)
@@ -312,7 +321,7 @@ test('an item that is no longer open allows no step dialog', async () => {
   const item = { ...makeItem(), status: 'done' }
   serve(item)
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   expect(await within(dialog).findByText('This item is no longer open.')).toBeInTheDocument()
   expect(within(dialog).queryByLabelText(/Date completed/)).not.toBeInTheDocument()
 })
@@ -321,7 +330,7 @@ test('delay reason shown only when overdue', async () => {
   const late = makeItem({ overdue_days: 2 })
   serve(late)
   await renderDialogs((d) => d.openComplete(target(late), { onBehalf: false }))
-  let dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  let dialog = await findDialog('Complete step')
   expect(within(dialog).getByText(/This step is 2 days past its target of 10 Dec 2026\. Completing it stops the escalation\./)).toBeInTheDocument()
   const select = within(dialog).getByLabelText(/Reason for the delay/)
   // Archived values are not offered.
@@ -332,7 +341,7 @@ test('delay reason shown only when overdue', async () => {
   const onTime = makeItem({ overdue_days: 0 })
   serve(onTime)
   await userEvent.click(screen.getByRole('button', { name: 'Open' }))
-  dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  dialog = await findDialog('Complete step')
   await within(dialog).findByLabelText(/Date completed/)
   expect(within(dialog).queryByLabelText(/Reason for the delay/)).not.toBeInTheDocument()
   expect(within(dialog).queryByText(/past its target/)).not.toBeInTheDocument()
@@ -347,7 +356,7 @@ test('date completed cannot be in the future', async () => {
   })
   const api = serve(item)
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   // Document fields wait for Plan 2b.
   expect(within(dialog).queryByLabelText(/Scan/)).not.toBeInTheDocument()
   const date = within(dialog).getByLabelText(/Date completed/)
@@ -383,7 +392,7 @@ test('a 422 on a step field shows under that field', async () => {
     throw new ApiError(422, { errors: { permit: 'Unknown permit' } })
   })
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   await userEvent.type(within(dialog).getByLabelText(/Permit number/), 'P-9')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   const input = within(dialog).getByLabelText(/Permit number/)
@@ -395,7 +404,7 @@ test('skip requires reason and posts skip', async () => {
   const item = makeItem({ optional: true })
   const api = serve(item)
   await renderDialogs((d) => d.openSkip(target(item)))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   const skipMode = within(dialog).getByRole('button', { name: 'Skip with a reason' })
   expect(skipMode).toHaveAttribute('aria-pressed', 'true')
   expect(
@@ -420,7 +429,7 @@ test('segmented control switches an optional step to complete', async () => {
   const item = makeItem({ optional: true })
   serve(item)
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   expect(within(dialog).getByRole('button', { name: 'Complete it' })).toHaveAttribute('aria-pressed', 'true')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Skip with a reason' }))
   expect(await screen.findByLabelText(/Reason for skipping/)).toBeInTheDocument()
@@ -432,7 +441,7 @@ test('complete dialog shows conflict and refetches on 409', async () => {
     throw new ApiError(409, { detail: 'this step has changed; reload and try again' })
   })
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   await within(dialog).findByLabelText(/Date completed/)
   expect(api.itemReads()).toBe(1)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
@@ -447,7 +456,7 @@ test('a 403 says the page was refreshed', async () => {
     throw new ApiError(403, { detail: 'you cannot complete this step' })
   })
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   await within(dialog).findByLabelText(/Date completed/)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   expect(await within(dialog).findByText('You can no longer do this. The page has been refreshed.')).toBeInTheDocument()
@@ -458,7 +467,7 @@ test('waiting requires party and date', async () => {
   const item = makeItem()
   const api = serve(item, () => step(2, { status: 'waiting_external' }))
   await renderDialogs((d) => d.openWaiting(target(item), { waiting: true }))
-  const dialog = await screen.findByRole('dialog', { name: 'Waiting on an external party' })
+  const dialog = await findDialog('Waiting on an external party')
   const date = within(dialog).getByLabelText(/When do you expect it/)
   expect(date).toHaveValue(addDays(todayIso(), 3))
   expect(date).toHaveAttribute('min', todayIso())
@@ -494,7 +503,7 @@ test('send back targets first predecessor', async () => {
   const item = makeItem({ after_keys: ['docs', 'deliver'] })
   const api = serve(item, () => item.steps[0])
   await renderDialogs((d) => d.openSendBack(target(item)), { level: '3', me: { id: 'p-head', role_id: 'r-lead' } })
-  const dialog = await screen.findByRole('dialog', { name: 'Send back to the previous owner' })
+  const dialog = await findDialog('Send back to the previous owner')
   expect(
     within(dialog).getByText(
       'SHP-1 goes back to "Collect documents", owned by Omar Haddad in Customs. Your step closes until they complete theirs again. It is counted as rework against the step that let it through, and shows in Metrics.',
@@ -513,7 +522,7 @@ test('send back falls back to the previous step by position', async () => {
   const item = makeItem({ after_keys: [] })
   const api = serve(item, () => item.steps[0])
   await renderDialogs((d) => d.openSendBack(target(item)), { level: '3', me: { id: 'p-head', role_id: 'r-lead' } })
-  const dialog = await screen.findByRole('dialog', { name: 'Send back to the previous owner' })
+  const dialog = await findDialog('Send back to the previous owner')
   await userEvent.type(within(dialog).getByLabelText(/What needs to be put right/), 'Wrong file')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Send back' }))
   await waitFor(() => expect(api.posts).toHaveLength(1))
@@ -524,25 +533,31 @@ test('level 2 owner gets no send back dialog', async () => {
   const item = makeItem()
   serve(item)
   await renderDialogs((d) => d.openSendBack(target(item)))
-  const dialog = await screen.findByRole('dialog', { name: 'Send back to the previous owner' })
+  const dialog = await findDialog('Send back to the previous owner')
   expect(await within(dialog).findByText('You cannot do this on this step now. The page shows its latest state.')).toBeInTheDocument()
   expect(within(dialog).queryByRole('button', { name: 'Send back' })).not.toBeInTheDocument()
 })
 
 test('reassign lists same department first', async () => {
-  const item = makeItem({ overdue_days: 2, owner_source: 'role_at_branch' })
+  // The alternate role is a level 1 role: level is not part of who may own a step.
+  const item = makeItem({ overdue_days: 2, owner_source: 'role_at_branch', alternate_role_id: 'r-viewer' })
   const api = serve(item, () => step(2, { owner_name: 'Amy Clerk' }))
   await renderDialogs((d) => d.openReassign(target(item)), ADMIN)
-  const dialog = await screen.findByRole('dialog', { name: 'Reassign step' })
+  const dialog = await findDialog('Reassign step')
   expect(within(dialog).getByText('Now with Omar Haddad (Role holder at this branch).')).toBeInTheDocument()
   const select = await within(dialog).findByLabelText(/Give this step to/)
   await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(1))
-  // Active people at level 2 or above, Customs first, then by name; not the current owner.
+  // Who may own the step, as the API decides (canOwnStep): active holders of the owner or
+  // alternate role at the item's branch (or all branches), and the department head.
+  // Customs first, then by name. Not offered: Bea Lead (Customs, but holds neither role),
+  // Zed Driver (other role), Otto Elsewhere (role holder tied to another branch), Gone Person.
   expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
     'Choose one',
     'Amy Clerk · Customs clerk, Customs',
-    'Bea Lead · Customs lead, Customs',
-    'Zed Driver · Driver, Transport',
+    'Nina Northside · Customs clerk, Customs',
+    'Omar Haddad · Customs clerk, Customs',
+    'Vic Viewer · Viewer, Customs',
+    'Hana Head · Driver, Transport',
   ])
   expect(within(dialog).getByText('People in Customs are listed first. This changes the owner of this one step on SHP-1 only.')).toBeInTheDocument()
   expect(
@@ -562,11 +577,62 @@ test('reassign lists same department first', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('Clear customs is now with Amy Clerk.')
 })
 
+test('a loading dialog shows while the item loads', async () => {
+  const item = makeItem()
+  let release: (value: ItemDetail) => void = () => undefined
+  apiFetch.mockImplementation(
+    (path: string) =>
+      new Promise((resolve, reject) => {
+        if (path === `/items/${item.id}`) release = resolve
+        else reject(new Error(`unexpected ${path}`))
+      }),
+  )
+  await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
+  const loading = await screen.findByRole('dialog', { name: 'Complete step' })
+  expect(within(loading).getByText('Loading the step.')).toBeInTheDocument()
+  await act(async () => release(item))
+  expect(await screen.findByLabelText(/Date completed/)).toBeInTheDocument()
+})
+
+test('the conflict message stays when the refreshed step can no longer be completed', async () => {
+  let item = makeItem()
+  const api = serve(item, () => {
+    item = makeItem({ status: 'done' })
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === `/items/${item.id}`) return item
+      throw new Error(`unexpected ${path}`)
+    })
+    throw new ApiError(409, { detail: 'this step has changed; reload and try again' })
+  })
+  await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
+  const dialog = await findDialog('Complete step')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
+  const locked = await screen.findByText('You cannot do this on this step now. The page shows its latest state.')
+  const replaced = locked.closest('[role="dialog"]') as HTMLElement
+  expect(within(replaced).getByText('this step has changed; reload and try again')).toBeInTheDocument()
+  expect(api.posts).toHaveLength(1)
+})
+
+test('waiting shows a note error from the API under the note', async () => {
+  const item = makeItem()
+  serve(item, () => {
+    throw new ApiError(422, { errors: { reason: 'Keep the reason under 1000 characters' } })
+  })
+  await renderDialogs((d) => d.openWaiting(target(item), { waiting: true }))
+  const dialog = await findDialog('Waiting on an external party')
+  await userEvent.selectOptions(within(dialog).getByLabelText(/Who are you waiting on/), 'Bank')
+  await userEvent.type(within(dialog).getByLabelText(/^Note/), 'Long note')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Mark as waiting' }))
+  const note = within(dialog).getByLabelText(/^Note/)
+  await waitFor(() => expect(note).toHaveAttribute('aria-invalid', 'true'))
+  expect(within(dialog).getAllByText('Keep the reason under 1000 characters').length).toBeGreaterThan(0)
+})
+
 test('reopen asks for a reason and posts it', async () => {
   const item = makeItem()
   const api = serve(item, () => item.steps[0])
   await renderDialogs((d) => d.openReopen(target(item, 'docs')), { level: '3', me: { id: 'p-head', role_id: 'r-lead' } })
-  const dialog = await screen.findByRole('dialog', { name: 'Reopen a completed step' })
+  const dialog = await findDialog('Reopen a completed step')
   expect(dialog).toHaveTextContent('SHP-1 · Collect documents')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Reopen step' }))
   expect((await within(dialog).findAllByText('Enter the reason for reopening.')).length).toBeGreaterThan(0)
@@ -583,7 +649,7 @@ test('toast names next owner', async () => {
   }))
   const { client } = await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
   const invalidate = jest.spyOn(client, 'invalidateQueries')
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   await within(dialog).findByLabelText(/Date completed/)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Deliver can now start, owned by Lina Said.')
@@ -597,7 +663,7 @@ test('toast names the role queue when the next step has no owner', async () => {
     opened: [step(3, { step_name: 'Deliver', status: 'open', owner_role_id: 'r-driver', owner_name: null })],
   }))
   await renderDialogs((d) => d.openComplete(target(item), { onBehalf: false }))
-  const dialog = await screen.findByRole('dialog', { name: 'Complete step' })
+  const dialog = await findDialog('Complete step')
   await within(dialog).findByLabelText(/Date completed/)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Complete step' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Deliver can now start, owned by the Driver queue.')

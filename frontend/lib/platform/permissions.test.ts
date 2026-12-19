@@ -1,4 +1,4 @@
-import { can, canChangeKeyDate, stepActions, type Level } from './permissions'
+import { can, canChangeKeyDate, canOwnStep, stepActions, type Level } from './permissions'
 import type { Department, Me, Step, StepInstance } from './api/types'
 
 const LEVELS: Level[] = ['1', '2', '3', 'admin', 'auditor']
@@ -273,4 +273,21 @@ describe('canChangeKeyDate (mirrors manage.change_key_date)', () => {
     expect(check('admin', item({ status: 'done' }))).toBe(false)
     expect(check('admin', item(), heads, me({ status: 'inactive' }))).toBe(false)
   })
+})
+
+test('canOwnStep mirrors the API: role holder at the branch or department head, any level', () => {
+  const st = { owner_role_id: 'r-owner', alternate_role_id: null, department_id: 'd1' }
+  const heads = [{ id: 'd1', name: 'Customs', head_person_id: 'p-head' }]
+  const person = (over: Partial<Me> = {}) => ({ id: 'p-x', role_id: 'r-owner', branch_id: null, status: 'active', ...over })
+  expect(canOwnStep(person(), st, 'b1', heads)).toBe(true)
+  expect(canOwnStep(person({ branch_id: 'b1' }), st, 'b1', heads)).toBe(true)
+  expect(canOwnStep(person({ branch_id: 'b2' }), st, 'b1', heads)).toBe(false)
+  expect(canOwnStep(person({ status: 'deactivated' }), st, 'b1', heads)).toBe(false)
+  expect(canOwnStep(person({ role_id: 'r-other' }), st, 'b1', heads)).toBe(false)
+  // A null alternate role is never held.
+  expect(canOwnStep(person({ role_id: null as unknown as string }), st, 'b1', heads)).toBe(false)
+  expect(canOwnStep(person({ role_id: 'r-alt' }), { ...st, alternate_role_id: 'r-alt' }, 'b1', heads)).toBe(true)
+  // The head of the step's department, whatever their role or branch.
+  expect(canOwnStep(person({ id: 'p-head', role_id: 'r-other', branch_id: 'b2' }), st, 'b1', heads)).toBe(true)
+  expect(canOwnStep(person({ id: 'p-head', status: 'away' }), { ...st, owner_role_id: 'r-z' }, 'b1', heads)).toBe(false)
 })

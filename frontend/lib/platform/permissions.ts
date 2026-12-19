@@ -119,6 +119,27 @@ export function stepActions(ctx: StepActionContext): StepActions {
   }
 }
 
+/**
+ * Whether `person` may own `step` on an item at `itemBranchId`. Mirrors
+ * `complete.can_own_step`: an active person who holds the step's owner or
+ * alternate role at the item's branch (a person tied to no branch covers all
+ * of them), or the head of the step's department. Level plays no part. The
+ * API also accepts the current owner, so callers do not leave them out.
+ */
+export function canOwnStep(
+  person: { id: string; role_id: string; branch_id: string | null; status: string },
+  step: Pick<Step, 'owner_role_id' | 'alternate_role_id' | 'department_id'>,
+  itemBranchId: string,
+  departments: Department[],
+): boolean {
+  if (person.status !== 'active') return false
+  const holdsRole =
+    (person.role_id === step.owner_role_id || (step.alternate_role_id !== null && person.role_id === step.alternate_role_id)) &&
+    (person.branch_id === null || person.branch_id === itemBranchId)
+  const isHead = departments.some((d) => d.id === step.department_id && d.head_person_id === person.id)
+  return holdsRole || isHead
+}
+
 export interface KeyDateContext {
   me: Me
   level: Level
