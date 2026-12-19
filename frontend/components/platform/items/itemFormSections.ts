@@ -14,9 +14,10 @@
  *
  * Limits mirror `fields/validate.py`: numbers and money are plain decimals,
  * dates ISO dates, options active values of the field's list, people active
- * people. The inventory's limits (text up to 80 characters, numbers and money
- * 0 or more) are checked here only; the API does not enforce them yet. On
- * edit, a stored value that already breaks one of these limits drops that
+ * people. The inventory's limits (`lib/platform/forms/limits.ts`: text up to
+ * 80 characters, long text up to 2000, numbers and money 0 or more) are
+ * checked here and by the API (`fields/validate.py`), on changed values only.
+ * On edit, a stored value that already breaks one of these limits drops that
  * limit for its field, so older data never blocks saving another field.
  */
 import type { WorkflowField } from '@/lib/platform/api/endpoints/items'
