@@ -15,33 +15,13 @@ jest.mock('@/lib/platform/api/client', () => ({ apiFetch: (...args: unknown[]) =
 
 import { StepDialogsContext, type StepDialogs } from '@/components/platform/steps/StepDialogs'
 import type { WorkRow } from '@/lib/platform/api/endpoints/work'
-import type { Me, Step } from '@/lib/platform/api/types'
+import type { Me } from '@/lib/platform/api/types'
 import type { Level } from '@/lib/platform/permissions'
 import { makeSession, SessionWrapper } from '@/lib/platform/session/testing'
 import type { Session } from '@/lib/platform/session/useSession'
 import { MyWork, WORK_ROWS } from './MyWork'
 
 const ME = 'p1'
-
-function step(overrides: Partial<Step> = {}): Step {
-  return {
-    id: 's1',
-    key: 'clear',
-    stage_id: 'st1',
-    name: 'Clear customs',
-    department_id: 'd1',
-    owner_role_id: 'r1',
-    alternate_role_id: null,
-    target_days: 2,
-    after_keys: [],
-    critical: false,
-    automatic: false,
-    optional: false,
-    kit: null,
-    position: 1,
-    ...overrides,
-  }
-}
 
 function row(n: number, overrides: Partial<WorkRow> = {}): WorkRow {
   return {
@@ -64,6 +44,13 @@ function row(n: number, overrides: Partial<WorkRow> = {}): WorkRow {
     waiting_party_label: null,
     waiting_expected_on: null,
     status: 'open',
+    step_key: 'clear',
+    owner_role_id: 'r1',
+    alternate_role_id: null,
+    optional: false,
+    automatic: false,
+    kit: null,
+    lock_version: 3,
     ...overrides,
   }
 }
@@ -85,8 +72,6 @@ function serve({ work = [row(1)], unowned = [] as WorkRow[] } = {}) {
   apiFetch.mockImplementation((path: string) => {
     if (path === '/workspaces/w1/my-work') return Promise.resolve(work)
     if (path === '/workspaces/w1/unowned') return Promise.resolve(unowned)
-    if (path === '/workspaces/w1/workflow')
-      return Promise.resolve({ id: 'v1', workspace_id: 'w1', number: 1, status: 'published', published_at: null, stages: [], steps: [step()], fields: [] })
     if (path === '/workspaces/w1/insights') return Promise.resolve(INSIGHTS)
     return Promise.reject(new Error(`unexpected ${path}`))
   })
@@ -181,6 +166,8 @@ it('admin sees department select and unowned card', async () => {
   const unowned = screen.getByRole('region', { name: 'Unowned work' })
   expect(within(unowned).getByText('1 unowned')).toBeInTheDocument()
   expect(await within(unowned).findByText('SHP-7')).toBeInTheDocument()
+  // Needs: the owner role of the row's own step.
+  expect(within(unowned).getByText('Clerk')).toBeInTheDocument()
   await userEvent.click(within(unowned).getByRole('button', { name: 'Reassign SHP-7' }))
   expect(dialogs.openReassign).toHaveBeenCalledWith(expect.objectContaining({ instanceId: 'i7', itemId: 'item7' }))
 
@@ -190,13 +177,14 @@ it('admin sees department select and unowned card', async () => {
   expect(dialogs.openComplete).toHaveBeenCalledWith(expect.objectContaining({ instanceId: 'i1' }), { onBehalf: true })
 })
 
-it('level 1 sees read-only badge and no actions', async () => {
+it('level 1 sees the limited access badge and no actions on steps not theirs', async () => {
   const dialogs = dialogsMock()
   serve({ work: [row(1, { owner_person_id: 'p9', owner_name: 'Ana Lopez', owner_source: 'department_head' })] })
   // Not the owner and not a holder of the step's role.
   renderWork({ level: '1', dialogs, me: { role_id: 'r-other' } })
   await screen.findByText('SHP-1')
-  expect(screen.getByText('Read-only access')).toBeInTheDocument()
+  expect(screen.getByText('Limited access: you can complete your own steps')).toBeInTheDocument()
+  expect(screen.queryByText('Read-only access')).not.toBeInTheDocument()
   const steps = screen.getByRole('region', { name: 'Steps to complete' })
   expect(within(steps).queryByRole('button', { name: /Complete/ })).not.toBeInTheDocument()
   expect(within(steps).queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
@@ -211,6 +199,27 @@ it('level 1 completes their own step and sees no other actions', async () => {
     onBehalf: false,
   })
   expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
+})
+
+it('auditor sees read-only badge and no actions', async () => {
+  serve({ work: [row(1)] })
+  renderWork({ level: 'auditor', me: { role_id: 'r-audit' } })
+  await screen.findByText('SHP-1')
+  expect(screen.getByText('Read-only access')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Complete/ })).not.toBeInTheDocument()
+})
+
+it('a step renamed in a later workflow version still gives the owner complete', async () => {
+  // The published workflow no longer has this step id or name: the row's own step data decides.
+  const dialogs = dialogsMock()
+  serve({ work: [row(1, { step_id: 's-old', step_name: 'Clear customs (old name)', step_key: 'clear_v1', optional: true })] })
+  renderWork({ dialogs })
+  await userEvent.click(await screen.findByRole('button', { name: 'Complete step' }))
+  expect(dialogs.openComplete).toHaveBeenCalledWith(
+    expect.objectContaining({ stepId: 's-old', stepKey: 'clear_v1', ownerRoleId: 'r1', optional: true, lockVersion: 3 }),
+    { onBehalf: false },
+  )
+  expect(apiFetch).not.toHaveBeenCalledWith('/workspaces/w1/workflow', expect.anything())
 })
 
 it('rows sorted as returned and show 12 then show all', async () => {

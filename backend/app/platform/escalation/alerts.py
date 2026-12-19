@@ -34,6 +34,7 @@ class AlertRow:
     overdue_days: int
     branch_id: uuid.UUID
     acknowledged_by_me: bool
+    step_status: str
 
 
 def list_alerts(
@@ -98,6 +99,7 @@ def alert_rows(
             overdue_days=late, branch_id=item.branch_id,
             # Each alert has one recipient, so acknowledged means acknowledged by them.
             acknowledged_by_me=alert.acknowledged_at is not None,
+            step_status=inst.status,
         ))
     return result
 

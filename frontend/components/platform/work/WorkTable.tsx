@@ -8,7 +8,6 @@ import { initials, usePopover } from '@/components/platform/shell/menu'
 import { useStepDialogs, type StepDialogTarget } from '@/components/platform/steps/StepDialogs'
 import { DataTable, type DataColumn } from '@/components/platform/ui/DataTable'
 import { EmptyState } from '@/components/platform/ui/EmptyState'
-import type { Workflow } from '@/lib/platform/api/endpoints/items'
 import type { WorkRow } from '@/lib/platform/api/endpoints/work'
 import type { Step, StepInstance } from '@/lib/platform/api/types'
 import { formatDate, type OrgFormat } from '@/lib/platform/format'
@@ -43,24 +42,35 @@ export function branchName(session: Session, id: string): string {
 }
 
 /**
- * The workflow step a row belongs to. Steps are stored per workflow version, so
- * an item still on an older version has a step id the published workflow does
- * not hold; then the step with the same name in the same department stands in.
+ * The row's own step definition, as `stepActions` reads it. The row carries its
+ * instance's step (its workflow version), so a republished workflow, whose
+ * steps have new ids, never changes what may be done with a row.
  */
-export function stepFor(workflow: Workflow | undefined, row: Pick<WorkRow, 'step_id' | 'step_name' | 'department_id'>): Step | undefined {
-  if (!workflow) return undefined
-  return (
-    workflow.steps.find((s) => s.id === row.step_id) ??
-    workflow.steps.find((s) => s.name === row.step_name && s.department_id === row.department_id)
-  )
+export function stepOf(row: WorkRow): Step {
+  return {
+    id: row.step_id,
+    key: row.step_key,
+    stage_id: '',
+    name: row.step_name,
+    department_id: row.department_id,
+    owner_role_id: row.owner_role_id,
+    alternate_role_id: row.alternate_role_id,
+    target_days: 0,
+    after_keys: [],
+    critical: false,
+    automatic: row.automatic,
+    optional: row.optional,
+    kit: row.kit,
+    position: 0,
+  }
 }
 
 /** The row as the step instance `stepActions` reads. */
-function instanceOf(row: WorkRow, step: Step): StepInstance {
+function instanceOf(row: WorkRow): StepInstance {
   return {
     instance_id: row.instance_id,
     step_id: row.step_id,
-    step_key: step.key,
+    step_key: row.step_key,
     step_name: row.step_name,
     status: row.waiting ? 'waiting_external' : 'open',
     owner_person_id: row.owner_person_id,
@@ -74,7 +84,7 @@ function instanceOf(row: WorkRow, step: Step): StepInstance {
     backdated: false,
     values: {},
     escalation_level: row.level,
-    lock_version: 0,
+    lock_version: row.lock_version,
     waiting_party_label: row.waiting_party_label,
     waiting_expected_on: row.waiting_expected_on,
   }
@@ -85,14 +95,13 @@ function instanceOf(row: WorkRow, step: Step): StepInstance {
  * only steps of open items (the API filters on that), so every row's item is
  * open; `itemOpen: false` would give no actions, as the API refuses them.
  */
-export function rowActions(session: Session, workflow: Workflow | undefined, row: WorkRow, itemOpen = true): StepActions {
-  const step = stepFor(workflow, row)
-  if (!step || !itemOpen) return NO_ACTIONS
+export function rowActions(session: Session, row: WorkRow, itemOpen = true): StepActions {
+  if (!itemOpen) return NO_ACTIONS
   return stepActions({
     me: session.me,
     level: session.level,
-    instance: instanceOf(row, step),
-    step,
+    instance: instanceOf(row),
+    step: stepOf(row),
     departments: session.departments,
     itemBranchId: row.branch_id,
   })
@@ -106,9 +115,16 @@ export function rowTarget(workspaceId: string, row: WorkRow): StepDialogTarget {
     branchId: row.branch_id,
     instanceId: row.instance_id,
     stepId: row.step_id,
+    stepKey: row.step_key,
     stepName: row.step_name,
     departmentName: row.department_name,
     ownerName: row.owner_name,
+    ownerRoleId: row.owner_role_id,
+    alternateRoleId: row.alternate_role_id,
+    optional: row.optional,
+    automatic: row.automatic,
+    kit: row.kit,
+    lockVersion: row.lock_version,
   }
 }
 
@@ -275,12 +291,11 @@ function RowActions({ actions, target, waiting }: { actions: StepActions; target
 export interface WorkTableProps {
   session: Session
   rows: WorkRow[]
-  workflow: Workflow | undefined
   today: string
 }
 
 /** The steps, most overdue first as the API returns them: 12 rows, then "Show all N". */
-export function WorkTable({ session, rows, workflow, today }: WorkTableProps) {
+export function WorkTable({ session, rows, today }: WorkTableProps) {
   const { workspace, format, optionByKey } = session
   const columns: DataColumn<WorkRow>[] = [
     { key: 'item', header: capitalise(workspace.item_one), width: '15%', render: (r) => <ItemCell session={session} row={r} /> },
@@ -297,7 +312,7 @@ export function WorkTable({ session, rows, workflow, today }: WorkTableProps) {
       key: 'actions',
       header: t('work.col.actions'),
       render: (r) => (
-        <RowActions actions={rowActions(session, workflow, r)} target={rowTarget(workspace.id, r)} waiting={r.waiting} />
+        <RowActions actions={rowActions(session, r)} target={rowTarget(workspace.id, r)} waiting={r.waiting} />
       ),
     },
   ]

@@ -41,6 +41,15 @@ class WorkRow:
     waiting_party_label: str | None
     waiting_expected_on: date | None
     status: str  # open | waiting | rework
+    # The instance's own step (its workflow version), so step actions can be
+    # worked out even after the workflow is republished with new step ids.
+    step_key: str
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    optional: bool
+    automatic: bool
+    kit: str | None
+    lock_version: int
 
 
 _ANYONE = object()
@@ -109,6 +118,9 @@ def work_rows(
             level=inst.escalation_level, waiting=waiting,
             waiting_party_label=labels.get(inst.waiting_party_value_id),
             waiting_expected_on=inst.waiting_expected_on, status=status,
+            step_key=step.key, owner_role_id=step.owner_role_id,
+            alternate_role_id=step.alternate_role_id, optional=step.optional,
+            automatic=step.automatic, kit=step.kit, lock_version=inst.lock_version,
         ))
     # Stable: ties keep the SQL order (target date, reference, step position).
     result.sort(key=lambda r: (-r.overdue_days, r.target_date is None, r.target_date or today))

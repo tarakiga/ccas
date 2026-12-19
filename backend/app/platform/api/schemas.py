@@ -437,6 +437,14 @@ class WorkRowOut(_Out):
     waiting_party_label: str | None
     waiting_expected_on: date | None
     status: Literal["open", "waiting", "rework"]
+    # The instance's own step definition (not the published workflow's).
+    step_key: str
+    owner_role_id: uuid.UUID
+    alternate_role_id: uuid.UUID | None
+    optional: bool
+    automatic: bool
+    kit: str | None
+    lock_version: int
 
 
 class DepartmentLoadOut(BaseModel):
@@ -663,6 +671,8 @@ class AlertOut(_Out):
     overdue_days: int
     branch_id: uuid.UUID
     acknowledged_by_me: bool
+    # The step instance's status: pending, open, waiting_external, done or skipped.
+    step_status: str
 
 
 # --- audit ------------------------------------------------------------------------------------

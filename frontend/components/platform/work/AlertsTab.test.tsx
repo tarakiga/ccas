@@ -33,6 +33,7 @@ function alert(id: string, level: number, overrides: Partial<AlertRow> = {}): Al
     overdue_days: 3,
     branch_id: 'b1',
     acknowledged_by_me: false,
+    step_status: 'open',
     ...overrides,
   }
 }
@@ -122,6 +123,22 @@ it('level 1 sees no acknowledge or mark all read', async () => {
   expect(screen.queryByRole('button', { name: /Acknowledge/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument()
   expect(screen.getByText('Not seen yet')).toBeInTheDocument()
+})
+
+it('a due alert on an open step reads as due today; waiting and finished steps read as such', async () => {
+  serve([
+    alert('a1', 1, { overdue_days: 0, step_status: 'open' }),
+    alert('a2', 2, { overdue_days: 0, step_status: 'done' }),
+    alert('a3', 2, { overdue_days: 0, step_status: 'waiting_external', step_name: 'Book truck' }),
+  ])
+  renderAlerts()
+  const due = (await screen.findByText('SHP-a1')).closest('tr') as HTMLElement
+  expect(within(due).getByText('Clear customs is due today')).toBeInTheDocument()
+  expect(within(due).getByText('Due')).toBeInTheDocument()
+  const done = screen.getByText('SHP-a2').closest('tr') as HTMLElement
+  expect(within(done).getByText('Clear customs is no longer open')).toBeInTheDocument()
+  const waiting = screen.getByText('SHP-a3').closest('tr') as HTMLElement
+  expect(within(waiting).getByText('Book truck is waiting on an external party')).toBeInTheDocument()
 })
 
 it('shows the empty state with no alerts', async () => {

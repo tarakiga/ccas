@@ -4,11 +4,10 @@
 import { useStepDialogs } from '@/components/platform/steps/StepDialogs'
 import { DataTable, type DataColumn } from '@/components/platform/ui/DataTable'
 import { OptionBadge } from '@/components/platform/ui/OptionBadge'
-import type { Workflow } from '@/lib/platform/api/endpoints/items'
 import { useUnowned, type WorkRow } from '@/lib/platform/api/endpoints/work'
 import { t } from '@/lib/platform/messages'
 import type { Session } from '@/lib/platform/session/useSession'
-import { capitalise, ItemCell, rowTarget, StepCell, stepFor, WorkCard } from './WorkTable'
+import { capitalise, ItemCell, rowTarget, StepCell, WorkCard } from './WorkTable'
 
 /** Rows shown before "Show all N". */
 export const UNOWNED_ROWS = 10
@@ -16,15 +15,15 @@ export const UNOWNED_ROWS = 10
 const NONE_COLOUR = '#10B981'
 const SOME_COLOUR = '#DC2626'
 
-export function UnownedCard({ session, workflow }: { session: Session; workflow: Workflow | undefined }) {
+export function UnownedCard({ session }: { session: Session }) {
   const { workspace, branchId } = session
   const dialogs = useStepDialogs()
   const query = useUnowned(workspace.id, branchId, true)
   const rows = query.data ?? []
 
   const roleName = (row: WorkRow) => {
-    const step = stepFor(workflow, row)
-    const role = step ? session.roles.find((r) => r.id === step.owner_role_id) : undefined
+    // The row's own step (its workflow version), not the published workflow's.
+    const role = session.roles.find((r) => r.id === row.owner_role_id)
     return role?.name ?? t('work.unowned.roleUnknown')
   }
 

@@ -25,9 +25,18 @@ export interface StepDialogTarget {
   branchId: string
   instanceId: string
   stepId: string
+  stepKey: string
   stepName: string
   departmentName: string
   ownerName: string | null
+  /** The instance's own step definition (its workflow version), not the published workflow's. */
+  ownerRoleId: string
+  alternateRoleId: string | null
+  optional: boolean
+  automatic: boolean
+  kit: string | null
+  /** The instance's lock version, sent back with the action so a stale dialog gets a 409. */
+  lockVersion: number
 }
 
 export interface StepDialogs {

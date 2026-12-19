@@ -13,7 +13,6 @@ import { PageHeader } from '@/components/platform/ui/PageHeader'
 import { SegmentedControl } from '@/components/platform/ui/SegmentedControl'
 import { TabStrip } from '@/components/platform/ui/TabStrip'
 import { useInsights } from '@/lib/platform/api/endpoints/insights'
-import { useWorkflow } from '@/lib/platform/api/endpoints/items'
 import { daysBetween, todayIn, useUnreadAlerts, useWork, type WorkRow, type WorkScope } from '@/lib/platform/api/endpoints/work'
 import { formatNumber } from '@/lib/platform/format'
 import { t } from '@/lib/platform/messages'
@@ -88,7 +87,6 @@ export function MyWork() {
   const [departmentId, setDepartmentId] = useState<string | null>(null)
 
   const work = useWork(workspace.id, { scope, departmentId: manager ? departmentId : null, branchId })
-  const workflow = useWorkflow(workspace.id)
   const insights = useInsights(workspace.id, branchId)
   const branches = workspaceBranches(session.branches, workspace)
   const today = todayIn(format.timeZone)
@@ -198,15 +196,17 @@ export function MyWork() {
             id="steps"
             title={t('work.card.title')}
             badge={
-              level === '1' || level === 'auditor' ? (
+              level === 'auditor' ? (
                 <OptionBadge list={undefined} label={t('work.card.readOnly')} fallbackColour={READ_ONLY_COLOUR} />
+              ) : level === '1' ? (
+                <OptionBadge list={undefined} label={t('work.card.limited')} fallbackColour={READ_ONLY_COLOUR} />
               ) : null
             }
           >
-            <WorkTable session={session} rows={rows} workflow={workflow.data} today={today} />
+            <WorkTable session={session} rows={rows} today={today} />
           </WorkCard>
 
-          {level === 'admin' ? <UnownedCard session={session} workflow={workflow.data} /> : null}
+          {level === 'admin' ? <UnownedCard session={session} /> : null}
         </div>
       ) : (
         <p role="status" className="text-sm text-slate-600">

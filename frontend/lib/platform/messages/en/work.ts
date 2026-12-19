@@ -32,6 +32,7 @@ const work = {
 
   'work.card.title': 'Steps to complete',
   'work.card.readOnly': 'Read-only access',
+  'work.card.limited': 'Limited access: you can complete your own steps',
   'work.col.step': 'Step',
   'work.col.owner': 'Owner',
   'work.col.target': 'Target date',
@@ -99,6 +100,8 @@ const work = {
   'alerts.col.seen': 'Seen',
   'alerts.row_one': '{step} is {count} day overdue',
   'alerts.row_other': '{step} is {count} days overdue',
+  'alerts.rowDue': '{step} is due today',
+  'alerts.rowWaiting': '{step} is waiting on an external party',
   'alerts.rowClosed': '{step} is no longer open',
   'alerts.where': '{department} · {branch}',
   'alerts.raised.today': 'Today',

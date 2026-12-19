@@ -25,7 +25,9 @@ from app.platform.org.models import Department, OptionList, OptionValue, Person,
 from app.platform.tenancy.rls import set_tenant
 from app.platform.views.items_list import list_items
 from app.platform.views.my_work import unowned_work, work_list
-from tests.platform.helpers import make_branch, make_person
+from app.platform.workflow import drafts
+from app.platform.workflow.models import Step
+from tests.platform.helpers import ACTOR, make_branch, make_person
 from tests.platform.test_api import (  # noqa: F401
     _add_person,
     _item_body,
@@ -173,6 +175,33 @@ def test_unowned_lists_steps_without_owner_admin_only(db, ws, omar, items, clien
         assert r.status_code == 403
 
 
+def test_my_work_rows_carry_their_own_step_after_a_republish(db, org, ws, omar, items):
+    """Publishing gives the steps new ids; open rows keep their instance's own step data."""
+    i1, _, _ = items
+    pack = set_inst(db, i1, "ops_a", target_date=MON)
+    old = db.get(Step, pack.step_id)
+    draft = drafts.get_or_create_draft(db, actor=ACTOR, workspace_id=ws.id)
+    renamed = db.scalar(select(Step).where(Step.version_id == draft.id, Step.key == old.key))
+    drafts.update_step(db, actor=ACTOR, step_id=renamed.id, name="Pack and label", optional=True)
+    drafts.publish(db, actor=ACTOR, version_id=draft.id)
+
+    rows = work_list(db, viewer=omar, workspace_id=ws.id, today=TODAY)
+    row = next(r for r in rows if r.instance_id == pack.id)
+    assert row.step_id == old.id and row.step_name == "Pack"
+    assert (row.step_key, row.owner_role_id, row.alternate_role_id) == (
+        old.key, old.owner_role_id, old.alternate_role_id,
+    )
+    assert (row.optional, row.automatic, row.kit) == (old.optional, old.automatic, old.kit)
+    assert row.lock_version == pack.lock_version
+
+
+def test_unowned_rows_carry_owner_role(db, ws, omar, items):
+    i1, _, _ = items
+    pack = set_inst(db, i1, "ops_a", owner_person_id=None, owner_source="unowned")
+    [row] = [r for r in unowned_work(db, workspace_id=ws.id, today=TODAY) if r.instance_id == pack.id]
+    assert row.owner_role_id == db.get(Step, pack.step_id).owner_role_id
+
+
 def test_my_work_api_scopes(client, seed, app_engine):
     org = seed()
     with Session(app_engine, expire_on_commit=False) as s:
@@ -183,6 +212,13 @@ def test_my_work_api_scopes(client, seed, app_engine):
     rana = token_for(client, requester)
     path = f"/workspaces/{org.ws.id}/my-work"
     assert call(client, "GET", path, sub=org.sub, token=rana).status_code == 200
+    admin = token_for(client, org.admin)
+    call(client, "POST", f"/workspaces/{org.ws.id}/items", sub=org.sub, token=admin, json=_item_body(org))
+    every = call(client, "GET", f"{path}?scope=all", sub=org.sub, token=admin).json()
+    assert every
+    for row in every:
+        assert {"step_key", "owner_role_id", "alternate_role_id", "optional", "automatic", "kit",
+                "lock_version"} <= set(row)
     assert call(client, "GET", f"{path}?scope=department", sub=org.sub,
                 token=rana).status_code == 200
     assert call(client, "GET", f"{path}?scope=all", sub=org.sub, token=rana).status_code == 403
@@ -320,6 +356,19 @@ def test_alerts_carry_item_and_step(db, org, ws, omar, items):
                           workspace_id=ws.id)) == 2
 
 
+def test_alerts_carry_the_step_status(db, org, ws, omar, items):
+    """A due (level 1) alert on an open step has no overdue days but is still open."""
+    i1, i2, _ = items
+    due = set_inst(db, i1, "ops_a", target_date=TODAY)
+    _alert(db, org, due, omar, 1)
+    done = set_inst(db, i2, "ops_a", status="done", done_on=TUE)
+    _alert(db, org, done, omar, 2)
+
+    rows = {r.instance_id: r for r in alert_rows(db, person_id=omar.id, today=TODAY)}
+    assert (rows[due.id].level, rows[due.id].overdue_days, rows[due.id].step_status) == (1, 0, "open")
+    assert (rows[done.id].overdue_days, rows[done.id].step_status) == (0, "done")
+
+
 def test_alerts_unread_only_for_me(db, org, ws, omar, items):
     i1, i2, _ = items
     seen = _alert(db, org, inst(db, i1, "ops_a"), omar, 2, acknowledged=True)
@@ -352,6 +401,7 @@ def test_alerts_api_shape_and_filters(client, seed, app_engine):
     assert (alert["item_reference"], alert["step_name"]) == (item["reference"], step["step_name"])
     assert alert["branch_id"] == str(org.branch.id) and alert["acknowledged_by_me"] is False
     assert {"department_name", "owner_name", "overdue_days"} <= set(alert)
+    assert alert["step_status"] == "open"
     assert call(client, "GET", "/alerts?level=3", sub=org.sub, token=admin).json() == []
 
     r = call(client, "POST", f"/alerts/{alert['id']}/acknowledge", sub=org.sub, token=admin)

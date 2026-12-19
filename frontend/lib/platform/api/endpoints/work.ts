@@ -32,6 +32,18 @@ export interface WorkRow {
   waiting_party_label: string | null
   waiting_expected_on: string | null
   status: 'open' | 'waiting' | 'rework'
+  /**
+   * The instance's own step definition (its workflow version). Publishing a
+   * workflow gives steps new ids, so these, not the published workflow, decide
+   * what may be done with the row.
+   */
+  step_key: string
+  owner_role_id: string
+  alternate_role_id: string | null
+  optional: boolean
+  automatic: boolean
+  kit: string | null
+  lock_version: number
 }
 
 /** `mine`: my steps. `department`: my role's department. `all`: every step (level 3, admin, auditor). */
@@ -86,6 +98,8 @@ export interface AlertRow {
   overdue_days: number
   branch_id: string
   acknowledged_by_me: boolean
+  /** The step instance's status: pending, open, waiting_external, done or skipped. */
+  step_status: string
 }
 
 /** The bell's query: unread alerts in the workspace, every branch. */
